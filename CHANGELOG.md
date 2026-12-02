@@ -10,6 +10,9 @@ Coordinator-envelope and other wire-shape changes follow
 
 ## [Unreleased]
 
+The candidate package series is 0.3.0 because the stricter regular-grid
+validator changes the set of schemas admitted by 0.2.x.
+
 ### Security
 
 - `cargo audit` runs with `--deny unsound` instead of `--deny warnings`:

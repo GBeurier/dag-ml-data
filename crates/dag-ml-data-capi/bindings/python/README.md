@@ -46,8 +46,9 @@ package independently of the `dag-ml-data` PyO3 publisher. Manual dispatch
 builds and tests only by default; pushes to `integration/release-20261109`
 also build and test without publishing. Publication requires either a push of the
 matching `provider-vX.Y.Z` tag or a dispatch on that provider tag with
-`publish: true`. The first provider version is `0.2.16`, with proposed tag
-`provider-v0.2.16`; this does not reissue the PyO3 distribution.
+`publish: true`. The published 0.2.16 provider starts the series. The 0.3.0
+provider candidate bundles the 0.3.0 C ABI source and has its own release tag,
+`provider-v0.3.0`. The separate PyO3 distribution follows `v0.3.0`.
 
 The workflow builds native wheels for Linux x86_64 (manylinux 2.28), macOS
 arm64 (deployment target 11.0), and Windows x86_64 (MSVC). These are the

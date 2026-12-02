@@ -1,12 +1,10 @@
 # Supported Surface
 
-This page is the 0.2.x RC support contract for `dag-ml-data` (current package
-version: 0.2.17). It separates
+This page describes the `dag-ml-data` 0.3.0 candidate. It separates
 production-facing data contracts from conformance providers and backlog work.
-The 0.2.x surface includes the built-in scientific data-model catalogue helpers
+The built-in scientific data-model catalogue helpers
 (`builtin_data_models`, `builtin_representations`, `builtin_adapter_registry`,
-`tabular_numeric_model_input_spec`) as new additive Rust, Python and WASM
-exports; no existing public ABI, JSON schema, or function signature changed.
+`tabular_numeric_model_input_spec`) are available in Rust, Python and WASM.
 
 ## Support Levels
 
@@ -43,7 +41,7 @@ exports; no existing public ABI, JSON schema, or function signature changed.
 
 ## Regular grid coordinates
 
-The unreleased schema validator requires every regular grid coordinate to
+The 0.3 schema validator requires every regular grid coordinate to
 be finite. Adjacent coordinates must increase for a positive step and
 decrease for a negative step. Each zero-based axis index is converted to
 binary64, multiplied by `step`, then added to `start`, with binary64 rounding
@@ -83,7 +81,7 @@ release triggers. No other provider architectures are claimed here.
 
 ## Cross-Repo Contract With dag-ml
 
-The 0.2.x RC release train must keep these artifacts JSON-identical with `dag-ml`:
+The release train keeps these artifacts JSON-identical with `dag-ml`:
 
 - `coordinator_data_plan_envelope.schema.json`;
 - `feature_fusion_selector.schema.json`;
