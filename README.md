@@ -46,6 +46,8 @@ examples/
 
 ## Quick Start
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for targeted tests and guidance for agent-assisted contributions.
+
 ```bash
 cargo fmt --all --check
 cargo +1.88.0 check --workspace --all-targets
