@@ -1,0 +1,39 @@
+{
+  "series": {
+    "schema_version": 1,
+    "source_id": "input",
+    "observation_ids": ["obs.c", "obs.b", "obs.a", "obs.d"],
+    "sample_ids": ["003", "002", "001", "004"],
+    "data": {
+      "offsets": [0, 1, 1, 3, 3],
+      "channel_count": 1,
+      "channel_names": ["rain"],
+      "channel_units": ["mm"],
+      "presence": [true, false, true, true],
+      "validity": [true, true, false],
+      "values": [3.0, -0.0, 0.0],
+      "time": [4.0, 0.0, 2.0],
+      "time_unit": "day"
+    }
+  },
+  "table": {
+    "schema_version": 1,
+    "source_id": "input",
+    "observation_ids": ["obs.c", "obs.b", "obs.a", "obs.d"],
+    "sample_ids": ["003", "002", "001", "004"],
+    "columns": [
+      {
+        "name": "count",
+        "unit": null,
+        "validity": [true, false, true, true],
+        "data": {"kind": "integer", "values": [9007199254740993, 0, 0, 2]}
+      },
+      {
+        "name": "rating",
+        "unit": null,
+        "validity": null,
+        "data": {"kind": "categorical", "vocabulary": ["high", "low"], "codes": [0, 1, 1, 0]}
+      }
+    ]
+  }
+}

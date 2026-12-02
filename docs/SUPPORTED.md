@@ -28,6 +28,7 @@ exports; no existing public ABI, JSON schema, or function signature changed.
 | Sample relations and FoldSet boundary validation | Supported | Group/origin/repetition leakage checks are exposed through Rust, C ABI, Python and WASM helpers. |
 | Numeric feature buffers and `.n4d` persistence | Supported | Manifest, fingerprint, bind/project/release and file tamper checks are tested. |
 | N-D tensor transport | Supported | Borrowed tensor views are copied to provider-owned buffers and exported through view-filtered handles. |
+| Packed series and mixed table projection | Unreleased Rust API | Typed v1 blocks are gathered from exact observations over host-resolved DMD relations. See [Source payloads](SOURCE_PAYLOADS.md). |
 | Fitted adapter refs/manifests/store | Supported | Portable URI/fingerprint validation and in-memory store ABI are covered. |
 | In-memory provider vtable | Conformance | Full materialize/view/identity/target/feature lifecycle is tested; it is not a production storage backend. |
 | Python `ctypes` provider package | Supported bounded slice | The platform wheel bundles an integrity-checked C ABI library. `PackageProvider` loads explicit envelope/target/`.n4d` package resources through the existing vtable; `InMemoryProvider` remains the conformance constructor. Source checkouts retain explicit-path and Cargo-target discovery. |

@@ -29,6 +29,7 @@ pub mod planner;
 pub mod predict_cohort;
 pub mod relation;
 pub mod representation_registry;
+pub mod source_payload;
 
 pub use adapter::*;
 pub use aggregation::*;
@@ -51,3 +52,4 @@ pub use planner::*;
 pub use predict_cohort::*;
 pub use relation::*;
 pub use representation_registry::*;
+pub use source_payload::*;

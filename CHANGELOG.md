@@ -50,6 +50,9 @@ Coordinator-envelope and other wire-shape changes follow
 
 ### Added
 
+- Add Rust v1 view projection for packed f64 series and typed mixed tables
+  over exact DMD source and observation identities. Separate masks preserve
+  nullability and sequence presence.
 - A separate `dag-ml-data-provider` PyPI workflow with build-only manual
   dispatch and `integration/release-20261109` pushes, provider-specific tags, repaired Linux wheels and native macOS
   arm64/Windows x86_64 wheels. Publication checks the exact smoke-tested
