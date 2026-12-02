@@ -24,7 +24,7 @@ Three documents currently claim ownership of the bridge between
 `nirs4all-io/docs/PHASE2_GATE.md` item 7 records the resulting blocker:
 nobody knows who owns the conversion, so the connector is not buildable.
 
-`dag-ml-data`'s `AGENTS.md` is unambiguous on what `dag-ml-data` does NOT
+The [DMD architecture](ARCHITECTURE.md) defines which responsibilities DMD does not
 do: "Do not add NIRS-specific assumptions to core types." A
 `SpectroDataset` connector that inspects NIRS-specific axes, source
 descriptors or signal types would be exactly that violation.
@@ -91,7 +91,7 @@ its own Phase 2 design when picking up the bridge.
 
 ## References
 
-- `dag-ml-data/AGENTS.md` — `dag-ml-data` boundary (do not add
+- [DMD architecture](ARCHITECTURE.md) — `dag-ml-data` boundary (do not add
   NIRS-specific assumptions).
 - `nirs4all-io/docs/REDESIGN_FORMATS_AND_IO.md` Appendix I — bridge
   scope.

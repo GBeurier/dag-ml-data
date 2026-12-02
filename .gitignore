@@ -21,3 +21,8 @@ crates/*/pkg-web/
 # Built Python extensions are produced by maturin, never source artifacts.
 /crates/dag-ml-data-py/python/dag_ml_data/*.so
 /crates/dag-ml-data-py/python/dag_ml_data/*.pyd
+
+# Local maintainer and agent instructions.
+/AGENTS.md
+/CLAUDE.md
+/docs/AGENT_OPERATIONS.md
