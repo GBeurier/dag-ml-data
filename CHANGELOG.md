@@ -8,9 +8,9 @@ Coordinator-envelope and other wire-shape changes follow
 [ADR-02](docs/adr/ADR-02-schema-evolution-sla.md); deprecations follow
 [ADR-14](docs/adr/ADR-14-deprecation-policy.md).
 
-## [Unreleased]
+## [0.3.0]
 
-The candidate package series is 0.3.0 because the stricter regular-grid
+The stricter regular-grid
 validator changes the set of schemas admitted by 0.2.x.
 
 ### Security
@@ -70,6 +70,8 @@ validator changes the set of schemas admitted by 0.2.x.
 
 ### Changed
 
+- Separate the native provider, Arrow exports and tensor ownership code
+  while retaining the exported C symbols and structure layouts.
 - The R package `dagmldata` declares the ecosystem dual license
   `CeCILL-2.1 | AGPL (>= 3)` (SPDX `CECILL-2.1 OR AGPL-3.0-or-later`) instead of
   `AGPL-3 + file LICENSE`; both license texts ship under `inst/`, and
