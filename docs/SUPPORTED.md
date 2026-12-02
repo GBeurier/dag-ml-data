@@ -40,6 +40,19 @@ exports; no existing public ABI, JSON schema, or function signature changed.
 | Production provider arenas beyond in-memory | Backlog | Host providers must implement native storage/filtering semantics. |
 | nirs4all `SpectroDataset` connector | Backlog | Descoped to `nirs4all-io`; `dag-ml-data` remains NIRS-agnostic. |
 
+## Regular grid coordinates
+
+The unreleased schema validator requires every regular grid coordinate to
+be finite. Adjacent coordinates must increase for a positive step and
+decrease for a negative step. Each zero-based axis index is converted to
+binary64, multiplied by `step`, then added to `start`, with binary64 rounding
+at each operation. The axis has a known size, `dtype: numeric`,
+`ordered: true`, a finite `start` and a finite nonzero `step`. Grids that
+overflow or map two adjacent indices to the same value report a validation
+error with the axis and offending index or pair of indices. Adjust the grid
+parameters or supply the actual coordinates as a finite, strictly ordered
+explicit sequence. Valid schemas retain their existing fingerprints.
+
 ## Arrow dependency and compiler support
 
 The IPC reader and the optional C ABI `arrow-ipc` feature require the patched

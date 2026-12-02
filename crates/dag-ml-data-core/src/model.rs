@@ -76,7 +76,10 @@ pub enum CoordinateDType {
 }
 
 /// Axis coordinate values: either an explicit per-index list or a regular
-/// numeric grid (`value(i) = start + i * step`, count taken from the axis size).
+/// numeric grid with one value per axis index. The index is converted to
+/// binary64 and `start + i * step` uses separate binary64 multiplication and
+/// addition. The represented coordinates must be finite and strictly ordered
+/// in the direction of `step`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CoordinateValues {
@@ -128,11 +131,11 @@ impl CoordinateSpec {
                         "axis `{axis_name}` regular-grid coordinates require numeric dtype"
                     )));
                 }
-                if size.is_none() {
+                let Some(size) = size else {
                     return Err(DataError::Validation(format!(
                         "axis `{axis_name}` regular-grid coordinates require a known axis size"
                     )));
-                }
+                };
                 if !start.is_finite() || !step.is_finite() {
                     return Err(DataError::Validation(format!(
                         "axis `{axis_name}` regular-grid start/step must be finite"
@@ -148,6 +151,7 @@ impl CoordinateSpec {
                         "axis `{axis_name}` regular-grid coordinates are inherently ordered; set ordered=true"
                     )));
                 }
+                validate_regular_grid(axis_name, size, *start, *step)?;
             }
         }
         Ok(())
@@ -216,6 +220,68 @@ impl CoordinateSpec {
         }
         Ok(())
     }
+}
+
+fn validate_regular_grid(axis_name: &str, size: usize, start: f64, step: f64) -> Result<()> {
+    if size < 2 {
+        return Ok(());
+    }
+
+    let last_index = size - 1;
+    let last_offset = last_index as f64 * step;
+    let last = start + last_offset;
+    if !last.is_finite() {
+        return Err(DataError::Validation(format!(
+            "axis `{axis_name}` regular-grid coordinate at index {last_index} is not finite"
+        )));
+    }
+
+    let coincident = |left, right| {
+        DataError::Validation(format!(
+            "axis `{axis_name}` regular-grid coordinates at indices {left} and {right} coincide in binary64"
+        ))
+    };
+    // The first adjacent integer indices that round to the same binary64.
+    const FIRST_REPEATED_INDEX: u64 = (1 << f64::MANTISSA_DIGITS) + 1;
+    if last_index as u64 >= FIRST_REPEATED_INDEX {
+        return Err(coincident(FIRST_REPEATED_INDEX - 1, FIRST_REPEATED_INDEX));
+    }
+
+    // Multiplication by a fixed step and addition of a finite start are
+    // monotone under rounding. Thus finite endpoints rule out interior
+    // overflow, and only equal adjacent values can violate strict ordering.
+    let offset_bound = last_offset.abs();
+    let coordinate_bound = start.abs().max(last.abs());
+    let offset_spacing = offset_bound.next_up() - offset_bound;
+    let coordinate_spacing = coordinate_bound.next_up() - coordinate_bound;
+    // Each operation contributes at most one spacing to the error in an
+    // adjacent difference (half a spacing at each end).
+    if step.abs() / 2.0 > offset_spacing.max(coordinate_spacing) {
+        return Ok(());
+    }
+
+    // At these spacings, multiples are exactly representable throughout the
+    // respective bounded ranges. This also covers grids with one-ULP steps.
+    if step % offset_spacing == 0.0
+        && (step.abs() > coordinate_spacing
+            || (start % coordinate_spacing == 0.0 && step % coordinate_spacing == 0.0))
+    {
+        return Ok(());
+    }
+
+    let value_at = |index: usize| start + index as f64 * step;
+    if value_at(last_index - 1) == last {
+        return Err(coincident(last_index as u64 - 1, last_index as u64));
+    }
+    let mut previous = start;
+    for index in 1..last_index {
+        let current = value_at(index);
+        if current == previous {
+            return Err(coincident(index as u64 - 1, index as u64));
+        }
+        previous = current;
+    }
+    Ok(())
 }
 
 /// Strictly monotonic in EITHER direction (ascending or descending); rejects
@@ -1419,6 +1485,46 @@ mod tests {
             },
         );
         assert!(unordered.validate("wl", Some(3), false).is_err());
+    }
+
+    #[test]
+    fn regular_grid_coordinates_must_be_representable_in_binary64() {
+        let validate = |size, start, step| {
+            coord(
+                CoordinateDType::Numeric,
+                true,
+                CoordinateValues::RegularGrid { start, step },
+            )
+            .validate("wavelength", Some(size), false)
+        };
+
+        assert!(validate(1, 1e308, 1e308).is_ok());
+        assert!(validate(4, 1.0, f64::EPSILON).is_ok());
+        assert!(validate(4, 1.0, -f64::EPSILON / 2.0).is_ok());
+        assert!(validate(4, 0.0, f64::from_bits(1)).is_ok());
+
+        for (size, start, step, message) in [
+            (4, 1e308, 1e308, "is not finite"),
+            // A fused multiply-add would report a finite endpoint.
+            (3, -1e308, 1e308, "is not finite"),
+            (4, 1e16, 1.0, "coincide in binary64"),
+            (4, -1e16, -1.0, "coincide in binary64"),
+            // Both the first and last adjacent pairs differ.
+            (5, 9_007_199_254_740_992.0, 1.5, "indices 2 and 3 coincide"),
+        ] {
+            let error = validate(size, start, step).unwrap_err();
+            assert_eq!(error.code(), "data_contract_validation");
+            let diagnostic = error.to_string();
+            assert!(diagnostic.contains("`wavelength`"), "{diagnostic}");
+            assert!(diagnostic.contains(message), "{diagnostic}");
+        }
+
+        #[cfg(target_pointer_width = "64")]
+        {
+            let last_distinct_index = 1 << f64::MANTISSA_DIGITS;
+            assert!(validate(last_distinct_index / 2, 0.0, 1.0).is_ok());
+            assert!(validate(last_distinct_index + 2, 0.0, 1.0).is_err());
+        }
     }
 
     #[test]

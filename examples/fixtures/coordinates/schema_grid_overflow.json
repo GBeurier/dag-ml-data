@@ -1,0 +1,35 @@
+{
+  "dataset_id": "grid-overflow",
+  "sample_ids": ["s1"],
+  "sources": [
+    {
+      "id": "nir",
+      "name": "NIR spectrum",
+      "type_id": "dense_signal",
+      "modality": "spectroscopy",
+      "native_representation": {
+        "id": "signal_1d",
+        "type_id": "dense_signal",
+        "rank": 2,
+        "axes": [
+          {"name": "sample", "kind": "sample", "size": 1},
+          {
+            "name": "wavelength",
+            "kind": "wavelength",
+            "unit": "nm",
+            "size": 4,
+            "coordinate": {
+              "dtype": "numeric",
+              "ordered": true,
+              "values": {"kind": "regular_grid", "start": 1e308, "step": 1e308}
+            }
+          }
+        ],
+        "container": "ndarray",
+        "dtype": "float32"
+      },
+      "sample_key": "sample_id",
+      "granularity": "per_sample"
+    }
+  ]
+}
