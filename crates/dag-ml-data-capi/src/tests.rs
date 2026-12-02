@@ -4539,7 +4539,7 @@ unsafe fn is_valid(bitmap: *const c_void, idx: usize) -> bool {
     byte & (1 << (idx % 8)) != 0
 }
 
-fn bytes_view(bytes: &'static [u8]) -> DagMlDataBytesView {
+fn bytes_view(bytes: &[u8]) -> DagMlDataBytesView {
     DagMlDataBytesView {
         ptr: bytes.as_ptr(),
         len: bytes.len(),
