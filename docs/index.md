@@ -15,6 +15,7 @@ owned by `nirs4all-io`; this repo stays NIRS-agnostic.
 
 | Need | Page |
 |---|---|
+| Contribute with a coding agent | [Coding agent instructions](https://github.com/GBeurier/dag-ml-data/blob/main/AGENT_OPERATIONS.md) |
 | Build and validate locally | [Installation](installation.md) |
 | Understand data/runtime boundaries | [Architecture](ARCHITECTURE.md) |
 | Integrate a data provider over C ABI | [C ABI](ABI.md) |

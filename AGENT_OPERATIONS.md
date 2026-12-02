@@ -1,8 +1,6 @@
 # Coding agent instructions for dag-ml-data
 
-Use this runbook to implement the requested change and prepare its pull
-request. Start from the public files linked below. A fresh clone provides
-the required project context for a standalone contribution.
+Use this guide to take a contribution from a fresh clone to a pull request.
 
 ## Locate the change
 
@@ -59,21 +57,23 @@ for changes to those surfaces. Record commands, results and unexecuted checks.
 
 ## Prepare and open the PR
 
-Review the complete diff and run `git diff --check`. Commit a focused
-English change. Keep agent settings, credentials, generated builds, restricted
-fixtures and private notes out of the commit.
+Review the complete diff and run `git diff --check`. Make a focused English
+commit. Keep private notes, agent settings, credentials, restricted fixtures
+and generated builds out of the commit. Record the checks you ran, their
+results and any skipped checks.
 
 Use the [PR template](.github/PULL_REQUEST_TEMPLATE.md). Record the behavior,
 test evidence, changed representations or scopes, any schema/ABI/fingerprint
 impact, and the paired DAG PR when applicable. Update public docs and the
-changelog when the behavior changes. When the request includes opening a PR,
-verify the authenticated account and writable remote, push the topic branch
-to an authorized remote or fork, and open the PR against the requested base
-in `GBeurier/dag-ml-data`. Return the PR URL and verification results.
+changelog when the behavior changes.
 
-With GitHub CLI, set the repository, base and head explicitly in
-`gh pr create`. Use `owner:branch` as the head for a fork and pass the
-completed template with `--body-file`.
+When asked to open a PR, verify the authenticated account and writable remote.
+Push the topic branch to the authorized remote or fork. Set the base branch,
+head branch and completed template explicitly:
 
-A PR request authorizes that proposal. Release and deployment use their own
-workflow and authorization.
+```sh
+gh pr create --repo GBeurier/dag-ml-data --base "$base" --head "$head" --body-file "$body_file"
+```
+
+For a fork, use `owner:branch` as the head. Return the PR URL and verification
+results. Releases and deployments have their own authorization.

@@ -2,7 +2,7 @@
 
 `dag-ml-data` is the Rust-first data-contract and planning layer for typed, sample-aligned, multi-source ML data. It owns schemas, semantic axes, representations, immutable data views, sample relations, representation adapters, data plans, alignment/collation contracts, schema fingerprints, and the host-provider C ABI. It does **not** own ML phases, CV/fold construction, OOF logic, model selection, model execution, or leakage enforcement — those belong to the sibling [`dag-ml`](https://github.com/GBeurier/dag-ml) repository.
 
-Read [developer documentation](docs/DEVELOPMENT.md), [rationale](docs/RATIONALE.md), and [shared contracts](docs/contracts/README.md) before changing a contract. For an agent-assisted contribution, ask the agent to read the [coding agent instructions](AGENT_OPERATIONS.md).
+Read [developer documentation](docs/DEVELOPMENT.md), [rationale](docs/RATIONALE.md), and [shared contracts](docs/contracts/README.md) before changing a contract. For an agent-assisted contribution, see [Coding agent instructions](AGENT_OPERATIONS.md).
 
 ## Development environment
 

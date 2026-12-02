@@ -46,7 +46,7 @@ examples/
 
 ## Quick Start
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for targeted tests and guidance for agent-assisted contributions.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for targeted tests. See [Coding agent instructions](AGENT_OPERATIONS.md) for the pull request workflow.
 
 ```bash
 cargo fmt --all --check
