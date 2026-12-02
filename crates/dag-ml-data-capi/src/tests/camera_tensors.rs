@@ -4,7 +4,14 @@ use super::*;
 
 #[test]
 fn camera_integer_tensors_preserve_little_endian_values_and_view_lifecycle() {
-    let cases: [(DagMlDataTensorDType, &str, &str, &[u8], &[u8]); 3] = [
+    type CameraCase = (
+        DagMlDataTensorDType,
+        &'static str,
+        &'static str,
+        &'static [u8],
+        &'static [u8],
+    );
+    let cases: [CameraCase; 3] = [
         (
             DagMlDataTensorDType::U16,
             "uint16",
