@@ -51,7 +51,11 @@ at each operation. The axis has a known size, `dtype: numeric`,
 overflow or map two adjacent indices to the same value report a validation
 error with the axis and offending index or pair of indices. Adjust the grid
 parameters or supply the actual coordinates as a finite, strictly ordered
-explicit sequence. Valid schemas retain their existing fingerprints.
+explicit sequence. Validation uses binary64 bounds where they can prove strict
+ordering across the whole range. When those bounds are inconclusive, the
+validator checks the last pair and up to 65,536 other adjacent pairs. It
+reports an inconclusive validation error if verifying the grid would require
+more checks. Accepted schemas retain their existing fingerprints.
 
 ## Arrow dependency and compiler support
 

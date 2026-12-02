@@ -29,7 +29,8 @@ Coordinator-envelope and other wire-shape changes follow
 
 - Schema validation rejects regular numeric grids whose binary64 coordinates
   overflow or coincide, including grids that older versions admitted.
-  Valid schemas retain their fingerprints.
+  It also refuses a grid if the binary64 bounds and bounded adjacent checks
+  cannot verify its ordering. Accepted schemas retain their fingerprints.
 - The R package `dagmldata` installs again on Windows with Rust 1.100 and
   later: `src/Makevars.win.in` links `-lsynchronization`, which the Rust
   standard library now requires from the final linker (`undefined reference to

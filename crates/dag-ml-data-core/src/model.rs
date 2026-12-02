@@ -254,18 +254,22 @@ fn validate_regular_grid(axis_name: &str, size: usize, start: f64, step: f64) ->
     let coordinate_bound = start.abs().max(last.abs());
     let offset_spacing = offset_bound.next_up() - offset_bound;
     let coordinate_spacing = coordinate_bound.next_up() - coordinate_bound;
-    // Each operation contributes at most one spacing to the error in an
-    // adjacent difference (half a spacing at each end).
-    if step.abs() / 2.0 > offset_spacing.max(coordinate_spacing) {
+    // Adding zero introduces no new rounding.
+    if start == 0.0 && step.abs() > offset_spacing {
         return Ok(());
     }
 
     // At these spacings, multiples are exactly representable throughout the
     // respective bounded ranges. This also covers grids with one-ULP steps.
-    if step % offset_spacing == 0.0
-        && (step.abs() > coordinate_spacing
-            || (start % coordinate_spacing == 0.0 && step % coordinate_spacing == 0.0))
-    {
+    let offsets_exact = step % offset_spacing == 0.0;
+    if offsets_exact && start % coordinate_spacing == 0.0 && step % coordinate_spacing == 0.0 {
+        return Ok(());
+    }
+
+    // Each rounded operation can reduce an adjacent difference by at most
+    // one spacing (half a spacing at each end).
+    let offset_error = if offsets_exact { 0.0 } else { offset_spacing };
+    if step.abs() - offset_error > coordinate_spacing {
         return Ok(());
     }
 
@@ -273,13 +277,23 @@ fn validate_regular_grid(axis_name: &str, size: usize, start: f64, step: f64) ->
     if value_at(last_index - 1) == last {
         return Err(coincident(last_index as u64 - 1, last_index as u64));
     }
+    // A compact schema can declare far more coordinates than can be visited
+    // during admission. Bound exhaustive validation when the proof above is
+    // inconclusive, and never accept a grid from a partial check.
+    const MAX_ADJACENT_CHECKS: usize = 1 << 16;
+    let checks = (last_index - 1).min(MAX_ADJACENT_CHECKS);
     let mut previous = start;
-    for index in 1..last_index {
+    for index in 1..=checks {
         let current = value_at(index);
         if current == previous {
             return Err(coincident(index as u64 - 1, index as u64));
         }
         previous = current;
+    }
+    if checks < last_index - 1 {
+        return Err(DataError::Validation(format!(
+            "axis `{axis_name}` regular-grid ordering could not be verified within {MAX_ADJACENT_CHECKS} adjacent checks. Use grid parameters with more separation in binary64 or provide the explicit coordinates"
+        )));
     }
     Ok(())
 }
@@ -1519,10 +1533,16 @@ mod tests {
             assert!(diagnostic.contains(message), "{diagnostic}");
         }
 
+        let inconclusive = validate(1 << 18, 1.0, -f64::EPSILON / 2.0).unwrap_err();
+        assert!(inconclusive
+            .to_string()
+            .contains("ordering could not be verified"));
+
         #[cfg(target_pointer_width = "64")]
         {
             let last_distinct_index = 1 << f64::MANTISSA_DIGITS;
             assert!(validate(last_distinct_index / 2, 0.0, 1.0).is_ok());
+            assert!(validate(last_distinct_index / 2 + 1, 0.0, 0.1).is_ok());
             assert!(validate(last_distinct_index + 2, 0.0, 1.0).is_err());
         }
     }
