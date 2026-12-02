@@ -4827,6 +4827,8 @@ mod tests {
     use super::*;
     use std::ffi::CStr;
 
+    mod nd_tensor_probe;
+
     #[test]
     fn arrow_consumer_imports_nullable_identity_fields() {
         let envelope: CoordinatorDataPlanEnvelope = serde_json::from_str(include_str!(
