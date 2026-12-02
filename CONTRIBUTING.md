@@ -59,11 +59,12 @@ examples/
 
 `ids` · `model` · `adapter` · `plan` · `planner` · `alignment` · `fusion` · `collation` · `relation` · `coordinator` · `handle` · `buffer` · `fingerprint` · `error`. All re-exported flat via `lib.rs`; the facade re-exports the same surface unchanged.
 
-## Adding a representation / adapter
+## Adding a representation projection
 
-1. Define the `RepresentationSpec` (axes, container, dtype) and register the adapter in the `AdapterRegistry` with its input/output representations and cost.
-2. The planner (`planner.rs`) solves representation paths via BFS/Dijkstra over the registry — keep registration deterministic and source-order-independent.
-3. Add a fixture-driven test; fingerprints must stay stable under source reordering (`fingerprint.rs`).
+Follow the [projection contribution example](docs/PROJECTION_CONTRIBUTION.md)
+to register an adapter between existing representations and verify the
+planned step and its policy refusal. For a new representation, include an
+explicit registry and version decision.
 
 ## Changing the coordinator envelope / fusion selector / conformance pack / C header
 

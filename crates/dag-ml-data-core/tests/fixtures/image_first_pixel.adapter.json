@@ -1,0 +1,15 @@
+{
+  "id": "image.first_pixel",
+  "version": "1",
+  "input_type": "image_rgb",
+  "input_representation": "rgb_image",
+  "output_type": "table",
+  "output_representation": "tabular_numeric",
+  "cost": 5,
+  "lossy": true,
+  "supervised": false,
+  "stateful": false,
+  "deterministic": true,
+  "fit_scope": "stateless",
+  "params": {"row": 0, "col": 0}
+}

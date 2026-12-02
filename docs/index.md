@@ -19,6 +19,7 @@ owned by `nirs4all-io`; this repo stays NIRS-agnostic.
 | Understand data/runtime boundaries | [Architecture](ARCHITECTURE.md) |
 | Integrate a data provider over C ABI | [C ABI](ABI.md) |
 | Run contributor gates and organize local records | [Developer documentation](DEVELOPMENT.md) |
+| Add a representation projection | [Projection contribution](PROJECTION_CONTRIBUTION.md) |
 | Check the supported release surface | [Supported surface](SUPPORTED.md) |
 | Map aggregation with `dag-ml` | [Aggregation interop](AGGREGATION_INTEROP.md) |
 | Run release performance probes | [Performance probes](PERFORMANCE.md) |
@@ -111,4 +112,5 @@ PERFORMANCE
 :caption: Reference
 
 DEVELOPMENT
+PROJECTION_CONTRIBUTION
 ```
