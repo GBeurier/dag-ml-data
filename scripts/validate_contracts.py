@@ -892,6 +892,12 @@ def validate_dag_ml_data_tensor_header(header: str, label: str) -> None:
         "#define DAG_ML_DATA_OWNED_TENSOR_ABI_VERSION 1u" in header,
         f"{label} header must declare DAG_ML_DATA_OWNED_TENSOR_ABI_VERSION=1",
     )
+    for code, dtype in enumerate(("F64", "F32", "U8", "I32", "BOOL", "U16", "I16", "U32")):
+        require(
+            re.search(rf"\bDAG_ML_DATA_TENSOR_DTYPE_{dtype}\s*=\s*{code}\b", header)
+            is not None,
+            f"{label} header must assign N-D tensor dtype {dtype} code {code}",
+        )
     for symbol in (
         "DagMlDataTensorDType",
         "DagMlDataBorrowedTensorView",

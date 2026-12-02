@@ -21,11 +21,17 @@ pub struct DataErrorDescriptor {
     pub context: BTreeMap<String, Value>,
 }
 
+/// Validation, compatibility and lifecycle errors returned by data contracts.
+///
+/// Bindings can use [`DataError::descriptor`] to export the stable diagnostic
+/// category, code and context with a human-readable message.
 #[derive(Debug, Error)]
 pub enum DataError {
+    /// An identifier failed the grammar for its typed identifier wrapper.
     #[error("invalid identifier `{value}`: {reason}")]
     InvalidIdentifier { value: String, reason: &'static str },
 
+    /// Input, projection or a provider definition failed semantic validation.
     #[error("data contract validation failed: {0}")]
     Validation(String),
 
@@ -66,6 +72,7 @@ pub enum DataError {
         actual: &'static str,
     },
 
+    /// The JSON payload could not be decoded or encoded for the contract.
     #[error("serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
 }
@@ -223,6 +230,7 @@ impl DataError {
     }
 }
 
+/// The result type shared by data contracts, providers and bindings.
 pub type Result<T> = std::result::Result<T, DataError>;
 
 #[cfg(test)]

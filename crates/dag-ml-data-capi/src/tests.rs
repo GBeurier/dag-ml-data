@@ -1,6 +1,11 @@
 use super::*;
+use crate::{arrow::build_identity_arrow, provider::empty_vtable};
+use dag_ml_data_core::{
+    CoordinatorDataPlanEnvelope, ObservationId, RepresentationId, SampleId, SourceId,
+};
 use std::ffi::CStr;
 
+mod camera_tensors;
 mod nd_tensor_probe;
 
 #[test]
@@ -4606,6 +4611,8 @@ fn single_source_dataset_schema(
     type_id: &str,
     native_representation: dag_ml_data_core::RepresentationSpec,
 ) -> DatasetSchema {
+    use std::collections::BTreeMap;
+
     use dag_ml_data_core::{SourceDescriptor, SourceGranularity, TypeId};
 
     DatasetSchema {

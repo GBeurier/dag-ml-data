@@ -8,8 +8,10 @@ use crate::error::{DataError, Result};
 use crate::handle::{CoordinatorFeatureBlock, CoordinatorFeatureBlockF64, CoordinatorFeatureTable};
 use crate::ids::{ObservationId, RepresentationId, SourceId};
 
+/// Layout version of [`NumericFeatureBufferManifest`].
 pub const NUMERIC_FEATURE_BUFFER_MANIFEST_SCHEMA_VERSION: u32 = 1;
 
+/// Identity-indexed numeric columns with per-cell missing values.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NumericFeatureBuffer {
     pub feature_set_id: String,
@@ -20,6 +22,7 @@ pub struct NumericFeatureBuffer {
     row_index_by_observation: BTreeMap<ObservationId, usize>,
 }
 
+/// Provider-wide descriptor and fingerprint for one numeric feature buffer.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct NumericFeatureBufferManifest {
     pub schema_version: u32,
@@ -34,6 +37,7 @@ pub struct NumericFeatureBufferManifest {
     pub buffer_fingerprint: String,
 }
 
+/// Record of one numeric feature buffer bound to a materialized data handle.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct NumericFeatureBufferBinding {
     pub feature_set_id: String,
@@ -44,6 +48,7 @@ pub struct NumericFeatureBufferBinding {
     pub buffer_fingerprint: String,
 }
 
+/// Row-major f64 input with one observation ID per row and optional cell validity.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NumericFeatureMatrixF64 {
     pub feature_set_id: String,
@@ -55,6 +60,7 @@ pub struct NumericFeatureMatrixF64 {
     pub validity_mask: Option<Vec<bool>>,
 }
 
+/// Column-major f64 input with shared row identities and optional per-column masks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NumericFeatureMatrixF64Columnar {
     pub feature_set_id: String,
@@ -66,11 +72,13 @@ pub struct NumericFeatureMatrixF64Columnar {
     pub validity_masks: Option<Vec<Vec<bool>>>,
 }
 
+/// Validated numeric buffers keyed by their feature-set identifiers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NumericFeatureBufferStore {
     buffers: BTreeMap<String, NumericFeatureBuffer>,
 }
 
+/// Immutable numeric buffers with bindings scoped to materialized data handles.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NumericFeatureBufferArena {
     store: NumericFeatureBufferStore,
@@ -794,6 +802,7 @@ impl NumericFeatureBufferStore {
 }
 
 impl NumericFeatureBufferArena {
+    /// Creates an arena with the supplied store and no live handle bindings.
     pub fn new(store: NumericFeatureBufferStore) -> Self {
         Self {
             store,
@@ -801,10 +810,12 @@ impl NumericFeatureBufferArena {
         }
     }
 
+    /// Lists the provider-wide buffer manifests independently of handle lifetime.
     pub fn manifests(&self) -> Result<Vec<NumericFeatureBufferManifest>> {
         self.store.manifests()
     }
 
+    /// Stores bindings for matching representations and covered source observations.
     pub fn bind_data_handle(
         &mut self,
         data_handle: u64,
@@ -825,10 +836,12 @@ impl NumericFeatureBufferArena {
         Ok(bindings)
     }
 
+    /// Removes the data handle's bindings. Returns whether a binding record existed.
     pub fn release_data_handle(&mut self, data_handle: u64) -> bool {
         self.data_bindings.remove(&data_handle).is_some()
     }
 
+    /// Lists the buffer bindings of a data handle. A missing binding record is an error.
     pub fn bindings_for_data_handle(
         &self,
         data_handle: u64,

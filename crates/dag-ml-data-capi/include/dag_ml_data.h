@@ -98,13 +98,16 @@ typedef enum DagMlDataTensorDType {
     DAG_ML_DATA_TENSOR_DTYPE_F32 = 1,
     DAG_ML_DATA_TENSOR_DTYPE_U8 = 2,
     DAG_ML_DATA_TENSOR_DTYPE_I32 = 3,
-    DAG_ML_DATA_TENSOR_DTYPE_BOOL = 4
+    DAG_ML_DATA_TENSOR_DTYPE_BOOL = 4,
+    DAG_ML_DATA_TENSOR_DTYPE_U16 = 5,
+    DAG_ML_DATA_TENSOR_DTYPE_I16 = 6,
+    DAG_ML_DATA_TENSOR_DTYPE_U32 = 7
 } DagMlDataTensorDType;
 
 /* Borrowed N-D tensor view. Axis 0 is the sample/observation axis
  * (shape[0] == ids_len). strides_bytes may be NULL (contiguous row-major) or
  * strictly positive byte strides; the constructor copies into canonical
- * row-major bytes and discards strides. Multibyte elements (F64/F32/I32) MUST
+ * row-major bytes and discards strides. All multibyte elements MUST
  * be little-endian: the constructor copies element bytes verbatim and never
  * byte-swaps, and the reproducibility fingerprint hashes them as-is, so the
  * little-endian encoding is part of the contract (a big-endian caller must
@@ -131,7 +134,7 @@ typedef struct DagMlDataBorrowedTensorView {
 } DagMlDataBorrowedTensorView;
 
 /* Rust-owned, contiguous row-major N-D tensor returned by the ND export.
- * Release with dagmldata_nd_tensor_free. */
+ * Multibyte elements are little-endian. Release with dagmldata_nd_tensor_free. */
 typedef struct DagMlDataOwnedTensor {
     uint32_t abi_version;
     DagMlDataString tensor_id;

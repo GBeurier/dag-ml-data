@@ -130,11 +130,54 @@ fingerprints, identity consistency and materialization-request compatibility.
 | Rust error/fingerprint string | Rust allocation returned through ABI | `dagmldata_string_free` |
 | Rust-owned f64 tensor descriptor and nested arrays | Rust allocation returned through ABI | `dagmldata_tensor_f64_free` |
 | Rust-owned f32 tensor descriptor and nested arrays | Rust allocation returned through ABI | `dagmldata_tensor_f32_free` |
+| Rust-owned N-D tensor descriptor and nested arrays | Rust allocation independent of the provider after export | `dagmldata_nd_tensor_free` |
 | Arrow arrays/schemas returned by Rust helpers | Rust allocation returned through ABI | `dagmldata_arrow_array_free`, `dagmldata_arrow_schema_free` |
 | Arrow arrays produced by host vtables | Producer of the Arrow array | Arrow C Data Interface release callback |
 | Rust-owned in-memory provider vtable | Rust allocation behind `user_data` | `DagMlDataVTable.destroy` or `dagmldata_inmemory_provider_destroy` |
 | Borrowed `DagMlDataFeatureMatrixF64View` inputs | Caller | copied during constructor call; caller may release after return |
 | Borrowed `DagMlDataFeatureMatrixF64ColumnarView` inputs (and nested `DagMlDataF64ColumnView` columns) | Caller | copied during constructor call; caller may release after return |
+| Borrowed `DagMlDataBorrowedTensorView` inputs and nested arrays | Caller | copied during constructor call; caller may release after return |
+
+## N-D tensor storage
+
+Construct a provider with `dagmldata_inmemory_provider_new_with_tensor_views`.
+The borrowed descriptor accepts contiguous row-major bytes or positive byte
+strides. Axis zero identifies observations. Encode multibyte elements as
+little-endian bytes on every platform. A byte count or stride that would read
+past the supplied data fails validation. Boolean bytes and row-presence flags
+must be zero or one.
+
+| Rust dtype | Manifest dtype | C dtype code | Element bytes |
+|---|---|---:|---:|
+| `F64` | `f64` | 0 | 8 |
+| `F32` | `f32` | 1 | 4 |
+| `U8` | `u8` | 2 | 1 |
+| `I32` | `i32` | 3 | 4 |
+| `Bool` | `bool` | 4 | 1 |
+| `U16` | `u16` | 5 | 2 |
+| `I16` | `i16` | 6 | 2 |
+| `U32` | `u32` | 7 | 4 |
+
+DMD 0.3.0 adds codes 5–7. The borrowed and owned layout versions stay at 1.
+Use DMD 0.3.0 or newer for these codes. A library that lacks them refuses the
+borrowed input. The manifest keeps its v1 field layout. Older Rust readers
+refuse unknown dtype names, and exhaustive Rust matches need the added variants.
+The existing codes, encodings and fingerprints retain their meaning.
+
+After materializing and selecting a view, call
+`dagmldata_inmemory_provider_nd_tensor_export_json` with
+`{"tensor_id":"camera"}` and an optional `source_id`. The output gathers rows
+by observation identity in view order, with the corresponding sample IDs and
+row-presence flags. It uses contiguous row-major little-endian bytes in the
+declared dtype. Axis descriptions belong to the representation schema. This
+C descriptor carries row presence. Cell or voxel validity belongs to the
+owner payload that defines it, such as the IO Rust cube projection.
+
+Release a view or materialized handle with the provider's `release` callback.
+Releasing the materialized handle invalidates its views. Exported tensors own
+their payload and remain readable after handle release. Free each successful
+export once with `dagmldata_nd_tensor_free`. Consumers of the provider vtable
+in DAG continue to use the shared vtable version 2.
 
 ## Coordinator Identity Export
 

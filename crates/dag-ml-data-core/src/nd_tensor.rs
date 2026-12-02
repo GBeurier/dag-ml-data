@@ -22,7 +22,7 @@ use crate::coordinator::CoordinatorRelationSet;
 use crate::error::{DataError, Result};
 use crate::ids::{ObservationId, RepresentationId, SampleId, SourceId};
 
-/// Schema version of [`NdTensorManifest`] / [`NdTensorBinding`].
+/// Schema version of [`NdTensorManifest`].
 pub const ND_TENSOR_MANIFEST_SCHEMA_VERSION: u32 = 1;
 
 /// Maximum supported tensor rank. Bounds the shape-product arithmetic and keeps
@@ -35,11 +35,22 @@ pub const ND_TENSOR_MAX_RANK: usize = 16;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NdTensorDType {
+    /// IEEE-754 binary64, encoded in little-endian order.
     F64,
+    /// IEEE-754 binary32, encoded in little-endian order.
     F32,
+    /// Unsigned 8-bit integer.
     U8,
+    /// Signed 32-bit integer, encoded in little-endian order.
     I32,
+    /// Boolean encoded as a single byte with value zero or one.
     Bool,
+    /// Unsigned 16-bit integer, encoded in little-endian order.
+    U16,
+    /// Signed 16-bit integer, encoded in little-endian order.
+    I16,
+    /// Unsigned 32-bit integer, encoded in little-endian order.
+    U32,
 }
 
 impl NdTensorDType {
@@ -51,6 +62,8 @@ impl NdTensorDType {
             NdTensorDType::U8 => 1,
             NdTensorDType::I32 => 4,
             NdTensorDType::Bool => 1,
+            NdTensorDType::U16 | NdTensorDType::I16 => 2,
+            NdTensorDType::U32 => 4,
         }
     }
 
@@ -67,6 +80,9 @@ impl NdTensorDType {
             NdTensorDType::U8 => 3,
             NdTensorDType::I32 => 4,
             NdTensorDType::Bool => 5,
+            NdTensorDType::U16 => 6,
+            NdTensorDType::I16 => 7,
+            NdTensorDType::U32 => 8,
         }
     }
 }
@@ -75,9 +91,13 @@ impl NdTensorDType {
 /// layer copies any strided borrowed input into this shape before calling in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NdTensorInput {
+    /// Provider-local tensor identifier. The store rejects duplicates.
     pub tensor_id: String,
+    /// Representation served by this tensor. Binds to a matching data plan.
     pub representation_id: RepresentationId,
+    /// Name of the declared batch container.
     pub container: String,
+    /// Exact element dtype of the supplied bytes.
     pub dtype: NdTensorDType,
     /// Full shape; `shape[0]` is the sample/observation axis.
     pub shape: Vec<usize>,
@@ -88,8 +108,8 @@ pub struct NdTensorInput {
     pub sample_ids: Option<Vec<SampleId>>,
     /// Contiguous row-major bytes; `len == product(shape) * dtype.element_size()`.
     ///
-    /// Multibyte elements (`F64`/`F32`/`I32`) MUST be encoded **little-endian**.
-    /// This layer copies the bytes verbatim and never reinterprets them as
+    /// Multibyte elements must be encoded **little-endian**.
+    /// This layer stores the bytes verbatim and never reinterprets them as
     /// native-endian values, so the byte order is part of the input contract,
     /// not something the layer can fix up. The content fingerprint hashes these
     /// bytes as-is; pinning little-endian here is what makes the fingerprint
@@ -120,29 +140,48 @@ pub struct NdTensor {
 /// Provider-wide manifest of one stored tensor (no payload bytes).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct NdTensorManifest {
+    /// Layout version of this manifest.
     pub schema_version: u32,
+    /// Provider-local tensor identifier.
     pub tensor_id: String,
+    /// Representation served by the tensor.
     pub representation_id: RepresentationId,
+    /// Name of the declared batch container.
     pub container: String,
+    /// Exact element dtype.
     pub dtype: NdTensorDType,
+    /// Tensor extents in axis order, with observations on axis zero.
     pub shape: Vec<usize>,
+    /// Observation IDs in stored axis-zero order.
     pub observation_ids: Vec<ObservationId>,
+    /// Number of stored observations.
     pub row_count: usize,
+    /// Number of bytes per element.
     pub element_bytes: usize,
+    /// Total canonical payload length in bytes.
     pub data_bytes: usize,
+    /// Fingerprint of the stored tensor before projection.
     pub tensor_fingerprint: String,
 }
 
 /// Binding of one stored tensor to a materialized data handle.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct NdTensorBinding {
+    /// Identifier of the bound tensor.
     pub tensor_id: String,
+    /// Representation requested at materialization.
     pub representation_id: RepresentationId,
+    /// Name of the declared batch container.
     pub container: String,
+    /// Exact element dtype.
     pub dtype: NdTensorDType,
+    /// Sources whose observations are covered by the tensor.
     pub source_ids: Vec<SourceId>,
+    /// Extents of the stored tensor before any view selection.
     pub shape: Vec<usize>,
+    /// Number of rows in the stored tensor.
     pub row_count: usize,
+    /// Fingerprint of the stored tensor before projection.
     pub tensor_fingerprint: String,
 }
 
@@ -150,14 +189,23 @@ pub struct NdTensorBinding {
 /// the number of selected rows; `data` is contiguous row-major bytes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NdTensorBlock {
+    /// Identifier of the projected tensor.
     pub tensor_id: String,
+    /// Representation served by the tensor.
     pub representation_id: RepresentationId,
+    /// Name of the declared batch container.
     pub container: String,
+    /// Exact element dtype.
     pub dtype: NdTensorDType,
+    /// Tensor extents in axis order, with the selected observation count first.
     pub shape: Vec<usize>,
+    /// Observation IDs in relation order.
     pub observation_ids: Vec<ObservationId>,
+    /// Corresponding sample IDs from the relations.
     pub sample_ids: Vec<SampleId>,
+    /// Canonical contiguous row-major bytes, with little-endian multibyte elements.
     pub data: Vec<u8>,
+    /// Optional flags in relation order, one for each observation row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row_presence: Option<Vec<bool>>,
 }
@@ -461,6 +509,7 @@ impl NdTensorStore {
         Ok(Self { tensors })
     }
 
+    /// Reports whether the store has any tensors.
     pub fn is_empty(&self) -> bool {
         self.tensors.is_empty()
     }
@@ -532,6 +581,7 @@ impl NdTensorStore {
 }
 
 impl NdTensorArena {
+    /// Creates an arena with an immutable store and no live handle bindings.
     pub fn new(store: NdTensorStore) -> Self {
         Self {
             store,
@@ -561,14 +611,17 @@ impl NdTensorArena {
         Ok(bindings)
     }
 
+    /// Removes the data handle's bindings. Returns whether a binding record existed.
     pub fn release_data_handle(&mut self, data_handle: u64) -> bool {
         self.data_bindings.remove(&data_handle).is_some()
     }
 
+    /// Lists the provider-wide tensor manifests independently of handle lifetime.
     pub fn manifests(&self) -> Result<Vec<NdTensorManifest>> {
         self.store.manifests()
     }
 
+    /// Lists the tensor bindings of a data handle. A missing binding record is an error.
     pub fn bindings_for_data_handle(&self, data_handle: u64) -> Result<Vec<NdTensorBinding>> {
         let bindings = self.data_bindings.get(&data_handle).ok_or_else(|| {
             DataError::Validation(format!(
@@ -944,7 +997,16 @@ mod tests {
         let mut as_u8 = as_i32.clone();
         as_u8.dtype = NdTensorDType::U8;
         as_u8.shape = vec![1, 4];
-        assert_ne!(fp(as_i32), fp(as_u8));
+        let mut as_u32 = as_i32.clone();
+        as_u32.dtype = NdTensorDType::U32;
+        let mut as_u16 = as_i32.clone();
+        as_u16.dtype = NdTensorDType::U16;
+        as_u16.shape = vec![1, 2];
+        let mut as_i16 = as_u16.clone();
+        as_i16.dtype = NdTensorDType::I16;
+        assert_ne!(fp(as_i32.clone()), fp(as_u8));
+        assert_ne!(fp(as_i32), fp(as_u32));
+        assert_ne!(fp(as_u16), fp(as_i16));
     }
 
     #[test]

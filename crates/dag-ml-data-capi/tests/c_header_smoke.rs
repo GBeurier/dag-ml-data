@@ -176,6 +176,10 @@ fn c_headers_can_be_included_with_dag_ml_peer() {
 #include "dag_ml_data.h"
 #include "dag_ml.h"
 
+_Static_assert(DAG_ML_DATA_TENSOR_DTYPE_U16 == 5, "unexpected uint16 tensor code");
+_Static_assert(DAG_ML_DATA_TENSOR_DTYPE_I16 == 6, "unexpected int16 tensor code");
+_Static_assert(DAG_ML_DATA_TENSOR_DTYPE_U32 == 7, "unexpected uint32 tensor code");
+
 int main(void) {
 #if DAG_ML_DATA_PROVIDER_VTABLE_ABI_VERSION != 2u
 #error unexpected data-provider ABI version
@@ -195,6 +199,10 @@ int main(void) {
             r#"
 #include "dag_ml.h"
 #include "dag_ml_data.h"
+
+_Static_assert(DAG_ML_DATA_TENSOR_DTYPE_U16 == 5, "unexpected uint16 tensor code");
+_Static_assert(DAG_ML_DATA_TENSOR_DTYPE_I16 == 6, "unexpected int16 tensor code");
+_Static_assert(DAG_ML_DATA_TENSOR_DTYPE_U32 == 7, "unexpected uint32 tensor code");
 
 int main(void) {
 #if DAG_ML_DATA_PROVIDER_VTABLE_ABI_VERSION != 2u

@@ -25,7 +25,7 @@ The built-in scientific data-model catalogue helpers
 | Coordinator data-plan envelopes v1 and v2 | Supported | V1 remains readable; additive V2 binds the terminal PREDICT cohort. Shared schema/fixture drift is checked against `dag-ml`. |
 | Sample relations and FoldSet boundary validation | Supported | Group/origin/repetition leakage checks are exposed through Rust, C ABI, Python and WASM helpers. |
 | Numeric feature buffers and `.n4d` persistence | Supported | Manifest, fingerprint, bind/project/release and file tamper checks are tested. |
-| N-D tensor transport | Supported | Borrowed tensor views are copied to provider-owned buffers and exported through view-filtered handles. |
+| N-D tensor transport | Supported in Rust and C | Exact `u8`, `u16`, `i16`, `i32`, `u32`, `f32`, `f64` and Boolean transport with observation alignment and optional row presence. See [C ABI storage and ownership](ABI.md#n-d-tensor-storage). |
 | Packed series and mixed table projection | Unreleased Rust API | Typed v1 blocks are gathered from exact observations over host-resolved DMD relations. See [Source payloads](SOURCE_PAYLOADS.md). |
 | Fitted adapter refs/manifests/store | Supported | Portable URI/fingerprint validation and in-memory store ABI are covered. |
 | In-memory provider vtable | Conformance | Full materialize/view/identity/target/feature lifecycle is tested; it is not a production storage backend. |

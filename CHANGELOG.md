@@ -56,6 +56,9 @@ validator changes the set of schemas admitted by 0.2.x.
 - Add Rust v1 view projection for packed f64 series and typed mixed tables
   over exact DMD source and observation identities. Separate masks preserve
   nullability and sequence presence.
+- Preserve unsigned 16-bit, signed 16-bit and unsigned 32-bit N-D tensor
+  storage through Rust and C. Dtype codes extend the existing descriptor
+  layout. Existing codes, tensor bytes and fingerprints keep their meanings.
 - A separate `dag-ml-data-provider` PyPI workflow with build-only manual
   dispatch and `integration/release-20261109` pushes, provider-specific tags, repaired Linux wheels and native macOS
   arm64/Windows x86_64 wheels. Publication checks the exact smoke-tested
