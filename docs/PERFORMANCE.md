@@ -31,7 +31,8 @@ fresh process:
 
 Record the elapsed phases, maximum resident set size, host architecture and
 build flags. Use repeated materialize/bind timings to evaluate changes to
-fingerprint reuse.
+fingerprint reuse. N-D tensor construction computes the immutable payload
+fingerprint once. Manifests and every materialized binding reuse that digest.
 
 ## Policy
 

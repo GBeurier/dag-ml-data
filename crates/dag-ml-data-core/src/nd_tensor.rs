@@ -114,6 +114,7 @@ pub struct NdTensor {
     row_index_by_observation: BTreeMap<ObservationId, usize>,
     /// Bytes per axis-0 row: `product(shape[1..]) * element_size`.
     row_stride_bytes: usize,
+    fingerprint: String,
 }
 
 /// Provider-wide manifest of one stored tensor (no payload bytes).
@@ -283,7 +284,7 @@ impl NdTensor {
         // All dims are > 0 (rejected above), so row_count > 0.
         let row_stride_bytes = expected_bytes / row_count;
 
-        Ok(Self {
+        let mut tensor = Self {
             tensor_id,
             representation_id,
             container,
@@ -294,7 +295,10 @@ impl NdTensor {
             row_presence,
             row_index_by_observation,
             row_stride_bytes,
-        })
+            fingerprint: String::new(),
+        };
+        tensor.fingerprint = tensor.compute_fingerprint();
+        Ok(tensor)
     }
 
     fn contains_observation(&self, observation_id: &ObservationId) -> bool {
@@ -385,7 +389,7 @@ impl NdTensor {
     /// per-dtype LE encoding. The dtype tag and the byte-length prefix mean
     /// identical bytes under a different dtype or a different shape never
     /// collide.
-    fn fingerprint(&self) -> Result<String> {
+    fn compute_fingerprint(&self) -> String {
         let mut hasher = StreamingHasher::new(b"dag-ml-data.nd-tensor.v2\0");
         hasher.absorb_str(&self.tensor_id);
         hasher.absorb_str(self.representation_id.as_str());
@@ -408,11 +412,11 @@ impl NdTensor {
                 }
             }
         }
-        Ok(hasher.finalize_hex())
+        hasher.finalize_hex()
     }
 
-    fn manifest(&self) -> Result<NdTensorManifest> {
-        Ok(NdTensorManifest {
+    fn manifest(&self) -> NdTensorManifest {
+        NdTensorManifest {
             schema_version: ND_TENSOR_MANIFEST_SCHEMA_VERSION,
             tensor_id: self.tensor_id.clone(),
             representation_id: self.representation_id.clone(),
@@ -423,12 +427,12 @@ impl NdTensor {
             row_count: self.shape[0],
             element_bytes: self.dtype.element_size(),
             data_bytes: self.data.len(),
-            tensor_fingerprint: self.fingerprint()?,
-        })
+            tensor_fingerprint: self.fingerprint.clone(),
+        }
     }
 
-    fn binding_for_sources(&self, source_ids: Vec<SourceId>) -> Result<NdTensorBinding> {
-        Ok(NdTensorBinding {
+    fn binding_for_sources(&self, source_ids: Vec<SourceId>) -> NdTensorBinding {
+        NdTensorBinding {
             tensor_id: self.tensor_id.clone(),
             representation_id: self.representation_id.clone(),
             container: self.container.clone(),
@@ -436,8 +440,8 @@ impl NdTensor {
             source_ids,
             shape: self.shape.clone(),
             row_count: self.shape[0],
-            tensor_fingerprint: self.fingerprint()?,
-        })
+            tensor_fingerprint: self.fingerprint.clone(),
+        }
     }
 }
 
@@ -463,7 +467,7 @@ impl NdTensorStore {
 
     /// Provider-wide manifests for every stored tensor.
     pub fn manifests(&self) -> Result<Vec<NdTensorManifest>> {
-        self.tensors.values().map(NdTensor::manifest).collect()
+        Ok(self.tensors.values().map(NdTensor::manifest).collect())
     }
 
     /// Bindings for tensors whose representation matches `representation_id` and
@@ -491,7 +495,7 @@ impl NdTensorStore {
                     .iter()
                     .all(|relation| tensor.contains_observation(&relation.observation_id))
                 {
-                    bindings.push(tensor.binding_for_sources(Vec::new())?);
+                    bindings.push(tensor.binding_for_sources(Vec::new()));
                 }
                 continue;
             }
@@ -507,7 +511,7 @@ impl NdTensorStore {
                 }
             }
             if !covered_sources.is_empty() {
-                bindings.push(tensor.binding_for_sources(covered_sources)?);
+                bindings.push(tensor.binding_for_sources(covered_sources));
             }
         }
         Ok(bindings)
@@ -752,6 +756,10 @@ mod tests {
             .unwrap();
         assert_eq!(bindings.len(), 1);
         assert_eq!(bindings[0].source_ids, vec![SourceId::new("cam").unwrap()]);
+        assert_eq!(
+            bindings[0].tensor_fingerprint,
+            arena.manifests().unwrap()[0].tensor_fingerprint
+        );
 
         // Bound source projects.
         let block = arena
@@ -839,11 +847,14 @@ mod tests {
         assert_eq!(manifests[0].shape, vec![3, 2, 2]);
         assert_eq!(manifests[0].data_bytes, 12);
         assert_eq!(manifests[0].element_bytes, 1);
-        assert_eq!(manifests[0].tensor_fingerprint.len(), 64);
+        assert_eq!(
+            manifests[0].tensor_fingerprint,
+            "a9e737d57e93b2cef613655dbe278cead3e52f26ad6cad2617c4628f6b2cdaaf"
+        );
     }
 
     fn fp(input: NdTensorInput) -> String {
-        NdTensor::from_input(input).unwrap().fingerprint().unwrap()
+        NdTensor::from_input(input).unwrap().fingerprint
     }
 
     #[test]
@@ -858,9 +869,8 @@ mod tests {
     #[test]
     fn tensor_fingerprint_is_deterministic_across_calls_and_clone() {
         let tensor = NdTensor::from_input(rgb_input()).unwrap();
-        let once = tensor.fingerprint().unwrap();
-        assert_eq!(once, tensor.fingerprint().unwrap());
-        assert_eq!(once, tensor.clone().fingerprint().unwrap());
+        assert_eq!(tensor.fingerprint, tensor.compute_fingerprint());
+        assert_eq!(tensor.fingerprint, tensor.clone().fingerprint);
     }
 
     #[test]
@@ -1006,12 +1016,11 @@ mod tests {
             data,
             row_presence: None,
         };
-        let tensor = NdTensor::from_input(input).unwrap();
         let start = std::time::Instant::now();
-        let fingerprint = tensor.fingerprint().unwrap();
+        let fingerprint = NdTensor::from_input(input).unwrap().fingerprint;
         let elapsed = start.elapsed();
         println!(
-            "nd tensor fingerprint({rows}x{cols} f32) = {:.3} ms (fp={fingerprint})",
+            "nd tensor validation and fingerprint({rows}x{cols} f32) = {:.3} ms (fp={fingerprint})",
             elapsed.as_secs_f64() * 1e3
         );
         assert_eq!(fingerprint.len(), 64);
