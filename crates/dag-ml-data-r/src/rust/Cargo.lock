@@ -43,9 +43,7 @@ dependencies = [
 
 [[package]]
 name = "dag-ml-data-core"
-version = "0.2.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b422140ba492c707ba776403ccb613a4f371f6a64bc1af3adfc2af7d883b2fc"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -55,9 +53,7 @@ dependencies = [
 
 [[package]]
 name = "dag-ml-data-provider"
-version = "0.2.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48268bd5b790a5512b71aca85617729d3bad83fea3a0368e257291e3ace2f781"
+version = "0.3.0"
 dependencies = [
  "dag-ml-data-core",
  "serde",
@@ -66,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "dag-ml-data-r"
-version = "0.2.17"
+version = "0.3.0"
 dependencies = [
  "dag-ml-data-core",
  "dag-ml-data-provider",
@@ -235,9 +231,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.0"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "446ba717509524cb3f22f17ecc096f10f4822d76ab5c0b9822c5f9c284e825f4"
+checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
 dependencies = [
  "cfg-if",
  "cpufeatures",
@@ -303,3 +299,7 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[patch.unused]]
+name = "dag-ml-data"
+version = "0.3.0"
