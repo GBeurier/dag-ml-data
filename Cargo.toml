@@ -49,7 +49,7 @@ dag-ml-data-arrow = { path = "crates/dag-ml-data-arrow", version = "0.3.1" }
 dag-ml-data-core = { path = "crates/dag-ml-data-core", version = "0.3.1" }
 dag-ml-data-provider = { path = "crates/dag-ml-data-provider", version = "0.3.1" }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = { version = "1.0", features = ["float_roundtrip"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 # Retain the existing sha2 pin; this repair changes only the Arrow dependency family.
 sha2 = "=0.11.3"
 thiserror = "2.0"
