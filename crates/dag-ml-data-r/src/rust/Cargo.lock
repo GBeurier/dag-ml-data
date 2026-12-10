@@ -62,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "dag-ml-data-r"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "dag-ml-data-core",
  "dag-ml-data-provider",

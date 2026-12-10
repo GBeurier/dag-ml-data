@@ -8,6 +8,15 @@ Coordinator-envelope and other wire-shape changes follow
 [ADR-02](docs/adr/ADR-02-schema-evolution-sla.md); deprecations follow
 [ADR-14](docs/adr/ADR-14-deprecation-policy.md).
 
+## [0.3.1] - 2026-12-10
+
+### Maintenance
+
+- Synchronize the SHA-2 update across the Rust workspace and standalone
+  Python lockfiles. The published schemas, C ABI and fingerprints are
+  unchanged.
+- Update the Rust cache action used by the npm release workflow.
+
 ## [0.3.0]
 
 The stricter regular-grid

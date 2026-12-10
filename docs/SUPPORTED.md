@@ -1,6 +1,6 @@
 # Supported Surface
 
-This page describes the `dag-ml-data` 0.3.0 candidate. It separates
+This page describes the `dag-ml-data` 0.3.1. It separates
 production-facing data contracts from conformance providers and backlog work.
 The built-in scientific data-model catalogue helpers
 (`builtin_data_models`, `builtin_representations`, `builtin_adapter_registry`,
