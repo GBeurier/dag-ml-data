@@ -9,6 +9,9 @@
 //! canonical contiguous bytes at construction and strides are then discarded, so
 //! everything stored here is contiguous row-major and fingerprintable.
 //!
+//! [`NdTensorView`] validates already contiguous bytes in place. Its
+//! [`NdTensorManifest`] owns only metadata, independent of the source buffer.
+//!
 //! This is the ND parallel of [`crate::buffer`]: a [`NdTensorStore`] of immutable
 //! tensors, an [`NdTensorArena`] that binds them to materialized data handles by
 //! output representation, and a relation-ordered [`NdTensorBlock`] export.
@@ -118,6 +121,35 @@ pub struct NdTensorInput {
     pub data: Vec<u8>,
     /// Optional per-axis-0-row presence mask; `len == shape[0]`.
     pub row_presence: Option<Vec<bool>>,
+}
+
+/// A borrowed canonical (contiguous row-major) N-D tensor.
+///
+/// The non-owning counterpart of [`NdTensorInput`], under the same contract,
+/// for callers that only need the validated manifest of a buffer they keep
+/// owning. The payload is read in place and never copied.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NdTensorView<'a> {
+    /// Provider-local tensor identifier.
+    pub tensor_id: &'a str,
+    /// Representation served by this tensor.
+    pub representation_id: &'a RepresentationId,
+    /// Name of the declared batch container.
+    pub container: &'a str,
+    /// Exact element dtype of the supplied bytes.
+    pub dtype: NdTensorDType,
+    /// Full shape; `shape[0]` is the sample/observation axis.
+    pub shape: &'a [usize],
+    /// One unique id per axis-0 row; `len == shape[0]`.
+    pub observation_ids: &'a [ObservationId],
+    /// Optional advisory sample ids, validated for length only. They are not
+    /// part of the fingerprint or the manifest.
+    pub sample_ids: Option<&'a [SampleId]>,
+    /// Contiguous row-major bytes with **little-endian** multibyte elements;
+    /// `len == product(shape) * dtype.element_size()`.
+    pub data: &'a [u8],
+    /// Optional per-axis-0-row presence mask; `len == shape[0]`.
+    pub row_presence: Option<&'a [bool]>,
 }
 
 /// A stored, immutable, contiguous row-major N-D tensor.
@@ -235,12 +267,40 @@ fn checked_shape_product(tensor_id: &str, shape: &[usize]) -> Result<usize> {
     Ok(product)
 }
 
-impl NdTensor {
-    /// Builds and validates a stored tensor from canonical contiguous input.
-    pub fn from_input(input: NdTensorInput) -> Result<Self> {
-        let NdTensorInput {
+impl NdTensorInput {
+    fn as_view(&self) -> NdTensorView<'_> {
+        NdTensorView {
+            tensor_id: &self.tensor_id,
+            representation_id: &self.representation_id,
+            container: &self.container,
+            dtype: self.dtype,
+            shape: &self.shape,
+            observation_ids: &self.observation_ids,
+            sample_ids: self.sample_ids.as_deref(),
+            data: &self.data,
+            row_presence: self.row_presence.as_deref(),
+        }
+    }
+}
+
+impl<'a> NdTensorView<'a> {
+    /// Validates the borrowed tensor and returns its manifest, identical to the
+    /// one a store built from the equivalent [`NdTensorInput`] reports.
+    ///
+    /// Reads the whole payload once to fingerprint it (`Bool` payloads are also
+    /// scanned for non-0/1 bytes). Allocates the returned metadata and a temporary observation index.
+    pub fn manifest(&self) -> Result<NdTensorManifest> {
+        self.validate(|observation_id| observation_id)?;
+        Ok(self.manifest_with_fingerprint(self.compute_fingerprint()))
+    }
+
+    /// Checks the full input contract and returns the axis-0 row index keyed by
+    /// `key(observation_id)`, so that owned storage can keep the index while
+    /// borrowed callers detect duplicates without cloning any id.
+    fn validate<K: Ord>(&self, key: impl Fn(&'a ObservationId) -> K) -> Result<BTreeMap<K, usize>> {
+        let Self {
             tensor_id,
-            representation_id,
+            representation_id: _,
             container,
             dtype,
             shape,
@@ -248,7 +308,7 @@ impl NdTensor {
             sample_ids,
             data,
             row_presence,
-        } = input;
+        } = *self;
 
         if tensor_id.trim().is_empty() {
             return Err(DataError::Validation(
@@ -286,7 +346,7 @@ impl NdTensor {
         let mut row_index_by_observation = BTreeMap::new();
         for (idx, observation_id) in observation_ids.iter().enumerate() {
             if row_index_by_observation
-                .insert(observation_id.clone(), idx)
+                .insert(key(observation_id), idx)
                 .is_some()
             {
                 return Err(DataError::Validation(format!(
@@ -294,7 +354,7 @@ impl NdTensor {
                 )));
             }
         }
-        if let Some(sample_ids) = &sample_ids {
+        if let Some(sample_ids) = sample_ids {
             if sample_ids.len() != row_count {
                 return Err(DataError::Validation(format!(
                     "nd tensor `{tensor_id}` has {} sample ids for axis-0 size {row_count}",
@@ -304,7 +364,7 @@ impl NdTensor {
         }
 
         let element_size = dtype.element_size();
-        let total_elements = checked_shape_product(&tensor_id, &shape)?;
+        let total_elements = checked_shape_product(tensor_id, shape)?;
         let expected_bytes = total_elements.checked_mul(element_size).ok_or_else(|| {
             DataError::Validation(format!("nd tensor `{tensor_id}` byte size overflows usize"))
         })?;
@@ -319,7 +379,7 @@ impl NdTensor {
                 "nd tensor `{tensor_id}` bool payload contains a byte that is not 0 or 1"
             )));
         }
-        if let Some(row_presence) = &row_presence {
+        if let Some(row_presence) = row_presence {
             if row_presence.len() != row_count {
                 return Err(DataError::Validation(format!(
                     "nd tensor `{tensor_id}` row presence has {} flags for axis-0 size {row_count}",
@@ -327,10 +387,102 @@ impl NdTensor {
                 )));
             }
         }
+        Ok(row_index_by_observation)
+    }
+
+    /// Reproducibility fingerprint of the tensor's logical content as a 64-char
+    /// lowercase hex SHA-256.
+    ///
+    /// Streamed, never serialized to an intermediate byte vector: the bulk
+    /// `data` payload is fed straight through the hasher (the old
+    /// `serde_json::to_vec` path materialized the whole `Vec<u8>` as a JSON
+    /// array of integers, multiplying both time and transient memory).
+    ///
+    /// Preimage layout (every multi-byte field little-endian; every
+    /// variable-length field length-prefixed):
+    ///
+    /// ```text
+    /// domain tag  b"dag-ml-data.nd-tensor.v2\0"   (fixed literal)
+    /// tensor_id         : str   (u64 byte-len, then UTF-8)
+    /// representation_id : str
+    /// container         : str
+    /// dtype             : u64   (stable fingerprint tag, see fingerprint_tag)
+    /// shape             : u64 rank, then each dim as u64
+    /// observation_ids   : str[] (u64 count, then each str)
+    /// data              : u64 byte-len, then the contiguous row-major bytes
+    /// row_presence      : u64 tag (0 = absent), or (1, u64 len, one 0/1 byte each)
+    /// ```
+    ///
+    /// `data` is the host's **canonical contiguous row-major** payload: the
+    /// element bytes are already in the platform-independent little-endian
+    /// encoding the C-ABI copies in verbatim (the layer never re-interprets
+    /// them as native-endian values), so feeding the raw bytes IS the
+    /// per-dtype LE encoding. The dtype tag and the byte-length prefix mean
+    /// identical bytes under a different dtype or a different shape never
+    /// collide.
+    fn compute_fingerprint(&self) -> String {
+        let mut hasher = StreamingHasher::new(b"dag-ml-data.nd-tensor.v2\0");
+        hasher.absorb_str(self.tensor_id);
+        hasher.absorb_str(self.representation_id.as_str());
+        hasher.absorb_str(self.container);
+        hasher.absorb_u64(self.dtype.fingerprint_tag());
+        hasher.absorb_len(self.shape.len());
+        for dim in self.shape {
+            hasher.absorb_len(*dim);
+        }
+        hasher.absorb_str_collection(self.observation_ids.iter().map(ObservationId::as_str));
+        hasher.absorb_len(self.data.len());
+        hasher.absorb_raw(self.data);
+        match self.row_presence {
+            None => hasher.absorb_u64(0),
+            Some(presence) => {
+                hasher.absorb_u64(1);
+                hasher.absorb_len(presence.len());
+                for present in presence {
+                    hasher.absorb_raw(&[u8::from(*present)]);
+                }
+            }
+        }
+        hasher.finalize_hex()
+    }
+
+    /// Manifest of an already validated tensor with a known fingerprint.
+    fn manifest_with_fingerprint(&self, tensor_fingerprint: String) -> NdTensorManifest {
+        NdTensorManifest {
+            schema_version: ND_TENSOR_MANIFEST_SCHEMA_VERSION,
+            tensor_id: self.tensor_id.to_string(),
+            representation_id: self.representation_id.clone(),
+            container: self.container.to_string(),
+            dtype: self.dtype,
+            shape: self.shape.to_vec(),
+            observation_ids: self.observation_ids.to_vec(),
+            row_count: self.shape[0],
+            element_bytes: self.dtype.element_size(),
+            data_bytes: self.data.len(),
+            tensor_fingerprint,
+        }
+    }
+}
+
+impl NdTensor {
+    /// Builds and validates a stored tensor from canonical contiguous input.
+    pub fn from_input(input: NdTensorInput) -> Result<Self> {
+        let row_index_by_observation = input.as_view().validate(ObservationId::clone)?;
+        let NdTensorInput {
+            tensor_id,
+            representation_id,
+            container,
+            dtype,
+            shape,
+            observation_ids,
+            sample_ids: _,
+            data,
+            row_presence,
+        } = input;
 
         // product(shape[1..]) * element_size; rank-1 rows are one element each.
-        // All dims are > 0 (rejected above), so row_count > 0.
-        let row_stride_bytes = expected_bytes / row_count;
+        // Validation guarantees the exact byte length and that all dims are > 0.
+        let row_stride_bytes = data.len() / shape[0];
 
         let mut tensor = Self {
             tensor_id,
@@ -407,76 +559,30 @@ impl NdTensor {
         })
     }
 
-    /// Reproducibility fingerprint of the tensor's logical content as a 64-char
-    /// lowercase hex SHA-256.
-    ///
-    /// Streamed, never serialized to an intermediate byte vector: the bulk
-    /// `data` payload is fed straight through the hasher (the old
-    /// `serde_json::to_vec` path materialized the whole `Vec<u8>` as a JSON
-    /// array of integers, multiplying both time and transient memory).
-    ///
-    /// Preimage layout (every multi-byte field little-endian; every
-    /// variable-length field length-prefixed):
-    ///
-    /// ```text
-    /// domain tag  b"dag-ml-data.nd-tensor.v2\0"   (fixed literal)
-    /// tensor_id         : str   (u64 byte-len, then UTF-8)
-    /// representation_id : str
-    /// container         : str
-    /// dtype             : u64   (stable fingerprint tag, see fingerprint_tag)
-    /// shape             : u64 rank, then each dim as u64
-    /// observation_ids   : str[] (u64 count, then each str)
-    /// data              : u64 byte-len, then the contiguous row-major bytes
-    /// row_presence      : u64 tag (0 = absent), or (1, u64 len, one 0/1 byte each)
-    /// ```
-    ///
-    /// `data` is the host's **canonical contiguous row-major** payload: the
-    /// element bytes are already in the platform-independent little-endian
-    /// encoding the C-ABI copies in verbatim (the layer never re-interprets
-    /// them as native-endian values), so feeding the raw bytes IS the
-    /// per-dtype LE encoding. The dtype tag and the byte-length prefix mean
-    /// identical bytes under a different dtype or a different shape never
-    /// collide.
-    fn compute_fingerprint(&self) -> String {
-        let mut hasher = StreamingHasher::new(b"dag-ml-data.nd-tensor.v2\0");
-        hasher.absorb_str(&self.tensor_id);
-        hasher.absorb_str(self.representation_id.as_str());
-        hasher.absorb_str(&self.container);
-        hasher.absorb_u64(self.dtype.fingerprint_tag());
-        hasher.absorb_len(self.shape.len());
-        for dim in &self.shape {
-            hasher.absorb_len(*dim);
+    /// Borrows the stored tensor. Advisory sample ids are not stored, and
+    /// neither the fingerprint nor the manifest depends on them.
+    fn as_view(&self) -> NdTensorView<'_> {
+        NdTensorView {
+            tensor_id: &self.tensor_id,
+            representation_id: &self.representation_id,
+            container: &self.container,
+            dtype: self.dtype,
+            shape: &self.shape,
+            observation_ids: &self.observation_ids,
+            sample_ids: None,
+            data: &self.data,
+            row_presence: self.row_presence.as_deref(),
         }
-        hasher.absorb_str_collection(self.observation_ids.iter().map(ObservationId::as_str));
-        hasher.absorb_len(self.data.len());
-        hasher.absorb_raw(&self.data);
-        match &self.row_presence {
-            None => hasher.absorb_u64(0),
-            Some(presence) => {
-                hasher.absorb_u64(1);
-                hasher.absorb_len(presence.len());
-                for present in presence {
-                    hasher.absorb_raw(&[u8::from(*present)]);
-                }
-            }
-        }
-        hasher.finalize_hex()
     }
 
+    fn compute_fingerprint(&self) -> String {
+        self.as_view().compute_fingerprint()
+    }
+
+    /// Reuses the fingerprint computed at construction; never rehashes.
     fn manifest(&self) -> NdTensorManifest {
-        NdTensorManifest {
-            schema_version: ND_TENSOR_MANIFEST_SCHEMA_VERSION,
-            tensor_id: self.tensor_id.clone(),
-            representation_id: self.representation_id.clone(),
-            container: self.container.clone(),
-            dtype: self.dtype,
-            shape: self.shape.clone(),
-            observation_ids: self.observation_ids.clone(),
-            row_count: self.shape[0],
-            element_bytes: self.dtype.element_size(),
-            data_bytes: self.data.len(),
-            tensor_fingerprint: self.fingerprint.clone(),
-        }
+        self.as_view()
+            .manifest_with_fingerprint(self.fingerprint.clone())
     }
 
     fn binding_for_sources(&self, source_ids: Vec<SourceId>) -> NdTensorBinding {
@@ -1050,6 +1156,105 @@ mod tests {
         let mut one_absent = rgb_input();
         one_absent.row_presence = Some(vec![true, false, true]);
         assert_ne!(present_fp, fp(one_absent));
+    }
+
+    /// Asserts that the borrowed and owned paths agree, and returns the manifest.
+    fn assert_view_matches_owned(input: &NdTensorInput) -> NdTensorManifest {
+        let borrowed = input.as_view().manifest().unwrap();
+        let owned = NdTensorStore::from_inputs(vec![input.clone()])
+            .unwrap()
+            .manifests()
+            .unwrap()
+            .remove(0);
+        assert_eq!(borrowed, owned);
+        assert_eq!(
+            serde_json::to_vec(&borrowed).unwrap(),
+            serde_json::to_vec(&owned).unwrap()
+        );
+        borrowed
+    }
+
+    #[test]
+    fn view_manifest_matches_owned_with_presence_and_samples() {
+        let plain = rgb_input();
+        let baseline = assert_view_matches_owned(&plain);
+        // Same pinned digest as `manifest_carries_shape_and_fingerprint`.
+        assert_eq!(
+            baseline.tensor_fingerprint,
+            "a9e737d57e93b2cef613655dbe278cead3e52f26ad6cad2617c4628f6b2cdaaf"
+        );
+
+        // Advisory sample ids are validated but not fingerprinted.
+        let mut with_samples = plain.clone();
+        with_samples.sample_ids = Some(
+            ["s1", "s2", "s3"]
+                .map(|id| SampleId::new(id).unwrap())
+                .to_vec(),
+        );
+        assert_eq!(assert_view_matches_owned(&with_samples), baseline);
+
+        let mut with_presence = with_samples;
+        with_presence.row_presence = Some(vec![true, false, true]);
+        let masked = assert_view_matches_owned(&with_presence);
+        assert_ne!(masked.tensor_fingerprint, baseline.tensor_fingerprint);
+    }
+
+    #[test]
+    fn view_rejects_invalid_input_with_the_owned_error() {
+        type Corrupt = fn(&mut NdTensorInput);
+        let cases: [(Corrupt, &str); 8] = [
+            (|input| input.tensor_id = " ".to_string(), "empty tensor id"),
+            (|input| input.container.clear(), "empty container"),
+            (|input| input.shape = vec![3, 0], "zero dimension"),
+            (
+                |input| input.shape = vec![3, usize::MAX],
+                "shape product overflows",
+            ),
+            (|input| input.data.truncate(11), "11 data bytes"),
+            (
+                |input| input.observation_ids[2] = input.observation_ids[0].clone(),
+                "duplicate observation `obs.s1`",
+            ),
+            (
+                |input| input.sample_ids = Some(vec![SampleId::new("s1").unwrap()]),
+                "1 sample ids",
+            ),
+            (
+                |input| input.row_presence = Some(vec![true; 2]),
+                "presence has 2 flags",
+            ),
+        ];
+        for (corrupt, expected) in cases {
+            let mut input = rgb_input();
+            corrupt(&mut input);
+            let borrowed = input.as_view().manifest().unwrap_err().to_string();
+            assert!(borrowed.contains(expected), "{borrowed}");
+            assert_eq!(
+                borrowed,
+                NdTensor::from_input(input).unwrap_err().to_string()
+            );
+        }
+    }
+
+    #[test]
+    fn view_fingerprint_tracks_payload_bits_including_signed_zero() {
+        let input = |value: f32| NdTensorInput {
+            tensor_id: "t".to_string(),
+            representation_id: RepresentationId::new("hyperspectral").unwrap(),
+            container: "ndarray".to_string(),
+            dtype: NdTensorDType::F32,
+            shape: vec![1, 1],
+            observation_ids: vec![ObservationId::new("obs.s1").unwrap()],
+            sample_ids: None,
+            data: value.to_le_bytes().to_vec(),
+            row_presence: None,
+        };
+        let digest = |value| assert_view_matches_owned(&input(value)).tensor_fingerprint;
+        let positive_zero = digest(0.0);
+        // Numerically equal, but the digest covers the exact payload bits.
+        assert_ne!(positive_zero, digest(-0.0));
+        assert_ne!(positive_zero, digest(1.0));
+        assert_eq!(positive_zero, digest(0.0));
     }
 
     #[test]
