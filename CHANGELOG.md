@@ -8,6 +8,19 @@ Coordinator-envelope and other wire-shape changes follow
 [ADR-02](docs/adr/ADR-02-schema-evolution-sla.md); deprecations follow
 [ADR-14](docs/adr/ADR-14-deprecation-policy.md).
 
+## [0.3.2] - 2026-12-21
+
+### Added
+
+- Rust callers can validate a borrowed contiguous tensor and compute its
+  manifest through `NdTensorView::manifest`. It reads the caller's bytes in
+  place. Stored tensors retain their ownership, identity and fingerprints.
+
+### Maintenance
+
+- Require serde_json 1.0.157 or later. This does not change the C ABI, data
+  schemas or serialized tensor manifests.
+
 ## [0.3.1] - 2026-12-10
 
 ### Maintenance
