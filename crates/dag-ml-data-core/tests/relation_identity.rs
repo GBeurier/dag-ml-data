@@ -4,10 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dag_ml_data_core::{
-    coordinator_relations_from_sample_table, CoordinatorEntityUnitLevel, CoordinatorRelation,
-    CoordinatorRelationSet, FoldAssignment, FoldPartitionMode, FoldSet, FoldTrainExclusion,
-    GroupId, ObservationId, OriginId, PredictCohort, PredictCohortRole, RepetitionId, SampleId,
-    SampleRelation, SampleRelationTable, SourceId, TargetId,
+    coordinator_relations_from_sample_table, AugmentationMetadata, CoordinatorEntityUnitLevel,
+    CoordinatorRelation, CoordinatorRelationSet, FoldAssignment, FoldPartitionMode, FoldSet,
+    FoldTrainExclusion, GroupId, ObservationId, OriginId, PredictCohort, PredictCohortRole,
+    RepetitionId, SampleId, SampleRelation, SampleRelationTable, SourceId, TargetId,
 };
 use serde_json::json;
 
@@ -307,6 +307,168 @@ fn fold_set_refusals_name_the_sample() {
         duplicate.contains("contains duplicate sample `S2`"),
         "{duplicate}"
     );
+}
+
+/// Letters and digits of ASCII, `_`, `-` and `.`, from 1 to 128 bytes, for each kind of ID.
+#[test]
+fn identifiers_follow_the_published_rule() {
+    let longest = "x".repeat(128);
+    let too_long = "x".repeat(129);
+    let cases = [
+        ("a", None),
+        ("A-b_c.9", None),
+        (longest.as_str(), None),
+        (too_long.as_str(), Some("longer than 128 bytes")),
+        ("", Some("identifier is empty")),
+        ("bad:id", Some("unsupported characters")),
+        ("a b", Some("unsupported characters")),
+        (" a", Some("unsupported characters")),
+        ("a\n", Some("unsupported characters")),
+        ("a/b", Some("unsupported characters")),
+        ("\u{e9}", Some("unsupported characters")),
+        ("\u{b2}", Some("unsupported characters")),
+    ];
+    for (value, expected) in cases {
+        let results = [
+            ObservationId::new(value).map(|id| id.to_string()),
+            SampleId::new(value).map(|id| id.to_string()),
+            SourceId::new(value).map(|id| id.to_string()),
+            TargetId::new(value).map(|id| id.to_string()),
+            GroupId::new(value).map(|id| id.to_string()),
+            OriginId::new(value).map(|id| id.to_string()),
+            RepetitionId::new(value).map(|id| id.to_string()),
+        ];
+        for result in results {
+            match expected {
+                None => assert_eq!(result.unwrap(), value),
+                Some(reason) => {
+                    let error = result.unwrap_err();
+                    assert_eq!(error.code(), "invalid_identifier");
+                    assert!(error.to_string().contains(reason), "{error}");
+                }
+            }
+        }
+        // The same rule applies to a table that is read from JSON.
+        for field in ["observation_id", "sample_id", "group_id"] {
+            let mut wire = serde_json::to_value(row("obs.1", "S1")).unwrap();
+            wire[field] = json!(value);
+            let read = serde_json::from_value::<SampleRelationTable>(json!({ "rows": [wire] }));
+            assert_eq!(read.is_ok(), expected.is_none(), "{field} {value:?}");
+        }
+    }
+}
+
+#[test]
+fn augmentation_metadata_belongs_to_an_augmented_row() {
+    let digest = "0123456789abcdef".repeat(4);
+    let not_hexadecimal = format!("{}g", &digest[1..]);
+    let longer = format!("{digest}0");
+    let cases = [
+        (true, "noise", Some(digest.as_str()), None),
+        (true, "noise", None, None),
+        (true, "noise", Some(&digest[1..]), Some("64-character hex")),
+        (true, "noise", Some(&longer), Some("64-character hex")),
+        (
+            true,
+            "noise",
+            Some(&not_hexadecimal),
+            Some("64-character hex"),
+        ),
+        (true, " ", Some(&digest), Some("transform_id is empty")),
+        (
+            false,
+            "noise",
+            Some(&digest),
+            Some("non-augmented observation `obs.2` declares augmentation metadata"),
+        ),
+    ];
+    for (augmented, transform_id, params_fingerprint, expected) in cases {
+        let mut second = if augmented {
+            child("aug.1", "S1", "obs.1")
+        } else {
+            row("obs.2", "S2")
+        };
+        second.augmentation = Some(AugmentationMetadata {
+            transform_id: transform_id.to_string(),
+            params_fingerprint: params_fingerprint.map(str::to_string),
+            metadata: BTreeMap::new(),
+        });
+        let result = table(vec![row("obs.1", "S1"), second]).validate();
+        match expected {
+            None => result.unwrap(),
+            Some(message) => {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains(message), "{error}");
+            }
+        }
+    }
+}
+
+/// Validation sets that overlap or leave samples out are accepted only when the fold set says so.
+/// No other check is relaxed.
+#[test]
+fn resampled_folds_must_be_declared() {
+    // S3 and S4 share a group.
+    let relations = table(vec![
+        grouped(row("obs.4", "S4"), "g3"),
+        grouped(row("obs.2", "S2"), "g2"),
+        grouped(row("obs.3", "S3"), "g3"),
+        grouped(row("obs.1", "S1"), "g1"),
+    ]);
+    type Folds<'a> = &'a [(&'a [&'a str], &'a [&'a str])];
+    let each_once: Folds = &[
+        (&["S2", "S3", "S4"], &["S1"]),
+        (&["S1", "S3", "S4"], &["S2"]),
+        (&["S1", "S2"], &["S4", "S3"]),
+    ];
+    let twice: Folds = &[
+        (&["S2", "S3", "S4"], &["S1"]),
+        (&["S3", "S4"], &["S1", "S2"]),
+        (&["S1", "S2"], &["S3", "S4"]),
+    ];
+    let left_out: Folds = &[(&["S2", "S3", "S4"], &["S1"]), (&["S1"], &["S3", "S4"])];
+    let both_sides: Folds = &[(&["S1", "S2"], &["S2"])];
+    let split_group: Folds = &[(&["S1", "S3"], &["S4"])];
+    let partition = FoldPartitionMode::Partition;
+    let resampled = FoldPartitionMode::Resampled;
+    let cases = [
+        (each_once, partition, None),
+        (each_once, resampled, None),
+        (twice, resampled, None),
+        (left_out, resampled, None),
+        (
+            twice,
+            partition,
+            Some("sample `S1` appears in validation 2 time(s), expected exactly once"),
+        ),
+        (
+            left_out,
+            partition,
+            Some("sample `S2` appears in validation 0 time(s), expected exactly once"),
+        ),
+        (
+            both_sides,
+            resampled,
+            Some("fold `fold0` has train/validation overlap at sample `S2`"),
+        ),
+        (
+            split_group,
+            resampled,
+            Some("fold `fold0` leaks group `g3`"),
+        ),
+    ];
+    for (folds, mode, expected) in cases {
+        let mut folds = fold_set(&["S1", "S2", "S3", "S4"], folds);
+        folds.partition_mode = mode;
+        let result = relations.validate_fold_set(&folds);
+        match expected {
+            None => result.unwrap(),
+            Some(message) => {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains(message), "{error}");
+            }
+        }
+    }
 }
 
 #[test]
