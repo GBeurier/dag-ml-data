@@ -8,6 +8,12 @@ Coordinator-envelope and other wire-shape changes follow
 [ADR-02](docs/adr/ADR-02-schema-evolution-sla.md); deprecations follow
 [ADR-14](docs/adr/ADR-14-deprecation-policy.md).
 
+## [0.3.3] - Unreleased
+
+### Fixed
+
+- The refusal of an identifier names the characters that are accepted.
+
 ## [0.3.2] - 2026-12-21
 
 ### Added
