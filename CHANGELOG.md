@@ -10,6 +10,18 @@ Coordinator-envelope and other wire-shape changes follow
 
 ## [0.3.3] - Unreleased
 
+### Changed
+
+- **Breaking:** the name of a sample, observation, group, origin, repetition or
+  target is any text of 1 to 128 characters, not blank, without control characters:
+  `Blé dur 12`, `Lot 1 é/1`. It is compared byte for byte and never changed, so
+  `Lot 1` and `Lot 1 ` are two names. The IDs of sources, representations and types
+  keep the letters of ASCII, digits, `_`, `-` and `.`. The JSON schemas say the
+  same. Version 0.3 refuses an envelope with a new name; names that were valid keep
+  their bytes and fingerprints.
+- A feature store hashes the values of each buffer once, when it is built, not for
+  each data handle. Runs with many candidates take less time.
+
 ### Fixed
 
 - The refusal of an identifier names the characters that are accepted.
