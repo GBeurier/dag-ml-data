@@ -8,7 +8,7 @@ Coordinator-envelope and other wire-shape changes follow
 [ADR-02](docs/adr/ADR-02-schema-evolution-sla.md); deprecations follow
 [ADR-14](docs/adr/ADR-14-deprecation-policy.md).
 
-## [0.3.3] - Unreleased
+## [0.4.0] - Unreleased
 
 ### Changed
 
