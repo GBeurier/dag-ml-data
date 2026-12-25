@@ -309,36 +309,47 @@ fn fold_set_refusals_name_the_sample() {
     );
 }
 
-/// Letters and digits of ASCII, `_`, `-` and `.`, from 1 to 128 bytes, for each kind of ID.
+/// Sources are identifiers: ASCII letters and digits, `_`, `-` and `.`, from 1 to 128 bytes.
+/// Rows, groups and targets have names: any text of 1 to 128 characters without control characters.
 #[test]
-fn identifiers_follow_the_published_rule() {
+fn identifiers_and_names_follow_the_published_rules() {
     let longest = "x".repeat(128);
     let too_long = "x".repeat(129);
+    let longest_name = "\u{e9}".repeat(128);
+    let unsupported = Some("unsupported characters");
+    let control = Some("control character");
     let cases = [
-        ("a", None),
-        ("A-b_c.9", None),
-        (longest.as_str(), None),
-        (too_long.as_str(), Some("longer than 128 bytes")),
-        ("", Some("identifier is empty")),
-        ("bad:id", Some("unsupported characters")),
-        ("a b", Some("unsupported characters")),
-        (" a", Some("unsupported characters")),
-        ("a\n", Some("unsupported characters")),
-        ("a/b", Some("unsupported characters")),
-        ("\u{e9}", Some("unsupported characters")),
-        ("\u{b2}", Some("unsupported characters")),
+        ("a", None, None),
+        ("A-b_c.9", None, None),
+        (longest.as_str(), None, None),
+        (
+            too_long.as_str(),
+            Some("longer than 128 bytes"),
+            Some("longer than 128 characters"),
+        ),
+        (longest_name.as_str(), Some("longer than 128 bytes"), None),
+        ("", Some("identifier is empty"), Some("name is empty")),
+        ("  ", unsupported, Some("name is empty")),
+        ("bad:id", unsupported, None),
+        ("Lot 1 \u{e9}/1", unsupported, None),
+        (" a ", unsupported, None),
+        ("a\\b\"c'", unsupported, None),
+        ("ble\u{301}", unsupported, None),
+        ("a\n", unsupported, control),
+        ("a\tb", unsupported, control),
+        ("a\0b", unsupported, control),
     ];
-    for (value, expected) in cases {
+    for (value, source, expected) in cases {
         let results = [
-            ObservationId::new(value).map(|id| id.to_string()),
-            SampleId::new(value).map(|id| id.to_string()),
-            SourceId::new(value).map(|id| id.to_string()),
-            TargetId::new(value).map(|id| id.to_string()),
-            GroupId::new(value).map(|id| id.to_string()),
-            OriginId::new(value).map(|id| id.to_string()),
-            RepetitionId::new(value).map(|id| id.to_string()),
+            (source, SourceId::new(value).map(|id| id.to_string())),
+            (expected, ObservationId::new(value).map(|id| id.to_string())),
+            (expected, SampleId::new(value).map(|id| id.to_string())),
+            (expected, TargetId::new(value).map(|id| id.to_string())),
+            (expected, GroupId::new(value).map(|id| id.to_string())),
+            (expected, OriginId::new(value).map(|id| id.to_string())),
+            (expected, RepetitionId::new(value).map(|id| id.to_string())),
         ];
-        for result in results {
+        for (expected, result) in results {
             match expected {
                 None => assert_eq!(result.unwrap(), value),
                 Some(reason) => {

@@ -29,8 +29,26 @@ fn validate_identifier(value: &str) -> Result<()> {
     Ok(())
 }
 
+/// Check the name of a data item: any text of 1 to 128 characters without a
+/// control character. Names are compared byte for byte and never changed.
+fn validate_data_name(value: &str) -> Result<()> {
+    let reason = if value.trim().is_empty() {
+        "name is empty"
+    } else if value.chars().count() > 128 {
+        "name is longer than 128 characters"
+    } else if value.chars().any(char::is_control) {
+        "name contains a control character, such as a tab or a line break"
+    } else {
+        return Ok(());
+    };
+    Err(DataError::InvalidIdentifier {
+        value: value.to_string(),
+        reason,
+    })
+}
+
 macro_rules! define_id {
-    ($name:ident) => {
+    ($name:ident, $validate:ident) => {
         #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
         #[serde(try_from = "String", into = "String")]
         pub struct $name(String);
@@ -38,7 +56,7 @@ macro_rules! define_id {
         impl $name {
             pub fn new(value: impl Into<String>) -> Result<Self> {
                 let value = value.into();
-                validate_identifier(&value)?;
+                $validate(&value)?;
                 Ok(Self(value))
             }
 
@@ -69,15 +87,15 @@ macro_rules! define_id {
     };
 }
 
-define_id!(SampleId);
-define_id!(SourceId);
-define_id!(RepresentationId);
-define_id!(TypeId);
-define_id!(ObservationId);
-define_id!(TargetId);
-define_id!(GroupId);
-define_id!(OriginId);
-define_id!(RepetitionId);
+define_id!(SampleId, validate_data_name);
+define_id!(SourceId, validate_identifier);
+define_id!(RepresentationId, validate_identifier);
+define_id!(TypeId, validate_identifier);
+define_id!(ObservationId, validate_data_name);
+define_id!(TargetId, validate_data_name);
+define_id!(GroupId, validate_data_name);
+define_id!(OriginId, validate_data_name);
+define_id!(RepetitionId, validate_data_name);
 
 #[cfg(test)]
 mod tests {
@@ -91,5 +109,6 @@ mod tests {
     #[test]
     fn rejects_graph_style_colon_for_data_ids() {
         assert!(SourceId::new("source:nir").is_err());
+        assert!(SampleId::new("sample:1").is_ok());
     }
 }

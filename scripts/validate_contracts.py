@@ -87,6 +87,7 @@ SIBLING_FEATURE_FUSION_SCHEMA_ID = (
 )
 SHA256_RE = re.compile(r"^[0-9A-Fa-f]{64}$")
 IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+DATA_NAME_RE = re.compile(r"(?=.*\S)[^\x00-\x1f\x7f-\x9f]{1,128}")
 CONFORMANCE_PACK_ID = "dag-ml.shared.conformance.v1"
 PARITY_ORACLE_ID = "dag-ml.nirs4all.parity_oracle.v1"
 REQUIRED_PARITY_CASE_IDS = {
@@ -725,13 +726,20 @@ def validate_identifier(value: Any, label: str) -> None:
     )
 
 
+def validate_data_name(value: Any, label: str) -> None:
+    require(
+        isinstance(value, str) and DATA_NAME_RE.fullmatch(value) is not None,
+        f"{label} must be a name of 1 to 128 characters without control characters",
+    )
+
+
 def validate_fold_set_fixture(fold_set: Any, label: str) -> None:
     require(isinstance(fold_set, dict), f"{label} fold set must be an object")
     require_non_empty_string(fold_set.get("id"), f"{label}.id")
     sample_ids = fold_set.get("sample_ids")
     require(isinstance(sample_ids, list) and sample_ids, f"{label}.sample_ids must be non-empty")
     for index, sample_id in enumerate(sample_ids):
-        validate_identifier(sample_id, f"{label}.sample_ids[{index}]")
+        validate_data_name(sample_id, f"{label}.sample_ids[{index}]")
     require(len(set(sample_ids)) == len(sample_ids), f"{label}.sample_ids contain duplicates")
     sample_set = set(sample_ids)
 
@@ -739,7 +747,7 @@ def validate_fold_set_fixture(fold_set: Any, label: str) -> None:
     require(isinstance(sample_groups, dict), f"{label}.sample_groups must be an object")
     for sample_id, group_id in sample_groups.items():
         require(sample_id in sample_set, f"{label}.sample_groups references unknown sample")
-        validate_identifier(group_id, f"{label}.sample_groups[{sample_id}]")
+        validate_data_name(group_id, f"{label}.sample_groups[{sample_id}]")
     if sample_groups:
         require(
             set(sample_groups) == sample_set,
@@ -758,7 +766,7 @@ def validate_fold_set_fixture(fold_set: Any, label: str) -> None:
     target_missing = fold_set.get("target_missing_sample_ids", [])
     require(isinstance(target_missing, list), f"{label}.target_missing_sample_ids must be an array")
     for index, sample_id in enumerate(target_missing):
-        validate_identifier(sample_id, f"{label}.target_missing_sample_ids[{index}]")
+        validate_data_name(sample_id, f"{label}.target_missing_sample_ids[{index}]")
     require(
         len(set(target_missing)) == len(target_missing),
         f"{label}.target_missing_sample_ids contain duplicates",
@@ -785,7 +793,7 @@ def validate_fold_set_fixture(fold_set: Any, label: str) -> None:
             f"{fold_label}.validation_sample_ids must be non-empty",
         )
         for sample_id in train + validation:
-            validate_identifier(sample_id, f"{fold_label} sample id")
+            validate_data_name(sample_id, f"{fold_label} sample id")
             require(sample_id in sample_set, f"{fold_label} references unknown sample `{sample_id}`")
         require(len(set(train)) == len(train), f"{fold_label}.train_sample_ids contain duplicates")
         require(
