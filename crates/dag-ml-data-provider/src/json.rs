@@ -138,8 +138,7 @@ impl JsonInMemoryProvider {
     /// straight from the columnar buffer — neither an O(rows×cols) JSON string
     /// nor `rows × cols` boxed `serde_json::Value`s are ever allocated. A
     /// binding marshals the f64 slice as one typed-array copy and reads the
-    /// small layout separately. Masked cells are an error (no `Null` to
-    /// project them into).
+    /// small layout separately. A masked cell is NaN.
     pub fn feature_block_f64(
         &self,
         view_handle: &str,

@@ -351,8 +351,8 @@ pub struct CoordinatorFeatureBlock {
 /// Typed sibling of [`CoordinatorFeatureBlock`]: the same projection with the
 /// cells flattened row-major into one `Vec<f64>` instead of per-cell JSON
 /// values. Produced by the `*_f64` projection path so a large numeric block
-/// never allocates `rows × cols` boxed [`serde_json::Value`]s. Masked cells
-/// are rejected by that path (it has no `Null` to project them into).
+/// never allocates `rows × cols` boxed [`serde_json::Value`]s. A masked
+/// cell is NaN there.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CoordinatorFeatureBlockF64 {
     pub feature_set_id: String,

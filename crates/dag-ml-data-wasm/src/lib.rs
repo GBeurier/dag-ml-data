@@ -147,7 +147,7 @@ impl WasmInMemoryProvider {
     /// are a flat `Float64Array`, avoiding the O(rows×cols) JSON of
     /// [`Self::feature_block`] (the prime memory/latency cost on large datasets).
     /// Flattens straight from the columnar store — no boxed per-cell values in
-    /// WASM either. Masked cells are an error; use `feature_block` for those.
+    /// WASM either. A masked cell is NaN.
     #[wasm_bindgen(js_name = featureBlockF64)]
     pub fn feature_block_f64(
         &self,

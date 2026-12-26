@@ -12,6 +12,8 @@ Coordinator-envelope and other wire-shape changes follow
 
 ### Changed
 
+- `feature_block_f64` gives NaN for a masked cell, which no valid cell can be. It refused a
+  block with such a cell, so only the JSON block could hold missing values.
 - A numeric buffer store computes the fingerprint of a buffer once, when the store is made.
   It computed it again for each view of each fold. The bindings are the same.
 - **Breaking:** the name of a sample, observation, group, origin, repetition or

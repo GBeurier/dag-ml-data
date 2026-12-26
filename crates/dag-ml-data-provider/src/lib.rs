@@ -235,8 +235,8 @@ impl InMemoryProvider {
     /// Typed sibling of [`DagMlDataProvider::feature_block`]: projects the
     /// feature set over the view straight into a flat row-major `Vec<f64>` —
     /// no `rows × cols` boxed JSON values. The view's own column projection
-    /// (if any) is honored, exactly like the untyped path. Masked cells are an
-    /// error. This is the hot path for large numeric matrices crossing a
+    /// (if any) is honored, exactly like the untyped path. A masked cell is
+    /// NaN. This is the hot path for large numeric matrices crossing a
     /// typed-array binding boundary (e.g. WASM `Float64Array`).
     pub fn feature_block_f64(
         &self,

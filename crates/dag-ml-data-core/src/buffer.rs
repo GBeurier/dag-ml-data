@@ -465,8 +465,8 @@ impl NumericFeatureBuffer {
     /// Like [`Self::project_relations`] but flattens the cells row-major
     /// straight into one `Vec<f64>` — no `rows × cols` boxed
     /// [`serde_json::Value`]s. This is the hot path for large numeric blocks
-    /// crossing a typed-array binding boundary. Masked (invalid) cells are an
-    /// error: the typed projection has no `Null` to project them into.
+    /// crossing a typed-array binding boundary. A masked (invalid) cell is NaN,
+    /// which no valid cell can be.
     pub fn project_relations_f64(
         &self,
         relations: &CoordinatorRelationSet,
@@ -494,14 +494,7 @@ impl NumericFeatureBuffer {
                     ))
                 })?;
             for feature_idx in &selected_indices {
-                values.push(self.columns[*feature_idx][*row_idx].ok_or_else(|| {
-                    DataError::Validation(format!(
-                        "feature table `{}` observation `{}` feature `{}` is masked; the typed f64 projection requires fully numeric values",
-                        self.feature_set_id,
-                        relation.observation_id,
-                        self.feature_names[*feature_idx]
-                    ))
-                })?);
+                values.push(self.columns[*feature_idx][*row_idx].unwrap_or(f64::NAN));
             }
             observation_ids.push(relation.observation_id.clone());
             sample_ids.push(relation.sample_id.clone());
@@ -1153,14 +1146,18 @@ mod tests {
     }
 
     #[test]
-    fn typed_f64_projection_rejects_masked_cells() {
-        // f64_matrix() masks obs.s2.nir/f1 — the boxed path projects Null, the
-        // typed path must refuse (it has no Null to project into).
+    fn typed_f64_projection_gives_nan_for_masked_cells() {
+        // f64_matrix() masks obs.s2.nir/f1: the boxed path projects Null, the typed one NaN.
         let buffer = NumericFeatureBuffer::from_f64_matrix(f64_matrix()).unwrap();
-        let error = buffer
+        let boxed = buffer.project_relations(&relations(), None, None).unwrap();
+        let typed = buffer
             .project_relations_f64(&relations(), None, None)
-            .unwrap_err();
-        assert!(format!("{error}").contains("is masked"));
+            .unwrap();
+        let cells = typed.values.iter();
+        let cells = cells.map(|value| (!value.is_nan()).then_some(*value));
+        let expected = boxed.values.iter().flatten().map(|cell| cell.as_f64());
+        assert_eq!(cells.clone().filter(Option::is_none).count(), 1);
+        assert_eq!(cells.collect::<Vec<_>>(), expected.collect::<Vec<_>>());
     }
 
     #[test]
