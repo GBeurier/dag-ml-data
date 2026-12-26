@@ -12,6 +12,8 @@ Coordinator-envelope and other wire-shape changes follow
 
 ### Changed
 
+- A numeric buffer store computes the fingerprint of a buffer once, when the store is made.
+  It computed it again for each view of each fold. The bindings are the same.
 - **Breaking:** the name of a sample, observation, group, origin, repetition or
   target is any text of 1 to 128 characters, not blank, without control characters:
   `Blé dur 12`, `Lot 1 é/1`. It is compared byte for byte and never changed, so

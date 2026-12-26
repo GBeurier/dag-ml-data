@@ -76,6 +76,8 @@ pub struct NumericFeatureMatrixF64Columnar {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NumericFeatureBufferStore {
     buffers: BTreeMap<String, NumericFeatureBuffer>,
+    /// Fingerprint of each buffer. A stored buffer never changes.
+    fingerprints: BTreeMap<String, String>,
 }
 
 /// Immutable numeric buffers with bindings scoped to materialized data handles.
@@ -521,15 +523,16 @@ impl NumericFeatureBuffer {
     fn binding_for_sources(
         &self,
         source_ids: Vec<SourceId>,
-    ) -> Result<NumericFeatureBufferBinding> {
-        Ok(NumericFeatureBufferBinding {
+        buffer_fingerprint: &str,
+    ) -> NumericFeatureBufferBinding {
+        NumericFeatureBufferBinding {
             feature_set_id: self.feature_set_id.clone(),
             representation_id: self.representation_id.clone(),
             source_ids,
             row_count: self.row_count(),
             feature_count: self.feature_count(),
-            buffer_fingerprint: self.fingerprint()?,
-        })
+            buffer_fingerprint: buffer_fingerprint.to_owned(),
+        }
     }
 }
 
@@ -645,8 +648,9 @@ impl NumericFeatureMatrixF64Columnar {
 
 impl NumericFeatureBufferStore {
     pub fn new(buffers: BTreeMap<String, NumericFeatureBuffer>) -> Result<Self> {
+        let mut fingerprints = BTreeMap::new();
         for (feature_set_id, buffer) in &buffers {
-            buffer.validate()?;
+            fingerprints.insert(feature_set_id.clone(), buffer.fingerprint()?);
             if feature_set_id != &buffer.feature_set_id {
                 return Err(DataError::Validation(format!(
                     "feature buffer store key `{feature_set_id}` does not match buffer feature_set_id `{}`",
@@ -654,7 +658,10 @@ impl NumericFeatureBufferStore {
                 )));
             }
         }
-        Ok(Self { buffers })
+        Ok(Self {
+            buffers,
+            fingerprints,
+        })
     }
 
     pub fn from_feature_tables(tables: Vec<CoordinatorFeatureTable>) -> Result<Self> {
@@ -740,7 +747,7 @@ impl NumericFeatureBufferStore {
             .collect::<BTreeSet<_>>();
 
         let mut bindings = Vec::new();
-        for buffer in self.buffers.values() {
+        for (buffer, fingerprint) in self.buffers.values().zip(self.fingerprints.values()) {
             if &buffer.representation_id != representation_id {
                 continue;
             }
@@ -751,7 +758,7 @@ impl NumericFeatureBufferStore {
                     .iter()
                     .all(|relation| buffer.contains_observation(&relation.observation_id))
                 {
-                    bindings.push(buffer.binding_for_sources(Vec::new())?);
+                    bindings.push(buffer.binding_for_sources(Vec::new(), fingerprint));
                 }
                 continue;
             }
@@ -768,7 +775,7 @@ impl NumericFeatureBufferStore {
                 }
             }
             if !covered_sources.is_empty() {
-                bindings.push(buffer.binding_for_sources(covered_sources)?);
+                bindings.push(buffer.binding_for_sources(covered_sources, fingerprint));
             }
         }
         Ok(bindings)
