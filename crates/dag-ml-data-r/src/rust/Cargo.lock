@@ -44,6 +44,8 @@ dependencies = [
 [[package]]
 name = "dag-ml-data-core"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71bd3947814b938a02fe85af2942b88c80980207dfd76a3262945034bc599323"
 dependencies = [
  "serde",
  "serde_json",
@@ -54,6 +56,8 @@ dependencies = [
 [[package]]
 name = "dag-ml-data-provider"
 version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d781c10a549297555f65ac9f44f2bdc024879aa99ca869377ab677dab6d7ca4d"
 dependencies = [
  "dag-ml-data-core",
  "serde",
