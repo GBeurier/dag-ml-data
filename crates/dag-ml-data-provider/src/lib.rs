@@ -27,7 +27,7 @@ use dag_ml_data_core::{
     CoordinatorRelationSet, CoordinatorTargetBlock, CoordinatorTargetTable, DataError, DataView,
     FeatureFusionPolicy, FeatureFusionSourceLayout, NdTensorArena, NdTensorBinding, NdTensorBlock,
     NdTensorManifest, NdTensorStore, NumericFeatureBufferArena, NumericFeatureBufferBinding,
-    NumericFeatureBufferManifest, NumericFeatureBufferStore, Result, SampleAlignmentPlan,
+    NumericFeatureBufferManifest, NumericFeatureBufferStore, Result, SampleAlignmentPlan, Shared,
     SourceFeatureBlock, SourceId, TargetId,
 };
 use serde::Deserialize;
@@ -129,7 +129,7 @@ pub trait DagMlDataProvider {
     fn make_view(&self, data_handle: u64, view: &DataView) -> Result<CoordinatorDataViewRecord>;
 
     /// Returns the sample/observation identity rows of a view.
-    fn view_identity(&self, view_handle: u64) -> Result<CoordinatorRelationSet>;
+    fn view_identity(&self, view_handle: u64) -> Result<Shared<CoordinatorRelationSet>>;
 
     /// Projects the target block for `target_id` over a view.
     fn target_block(
@@ -443,7 +443,7 @@ impl DagMlDataProvider for InMemoryProvider {
         self.lock_arenas()?.handles.make_view(data_handle, view)
     }
 
-    fn view_identity(&self, view_handle: u64) -> Result<CoordinatorRelationSet> {
+    fn view_identity(&self, view_handle: u64) -> Result<Shared<CoordinatorRelationSet>> {
         self.lock_arenas()?.handles.view_identity(view_handle)
     }
 

@@ -2,12 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::coordinator_relation::{
+    CoordinatorEntityUnitLevel, CoordinatorRelation, CoordinatorRelationSet,
+};
 use crate::error::{DataError, Result};
-use crate::fingerprint::{data_plan_fingerprint, sample_relation_fingerprint, schema_fingerprint};
-use crate::ids::{GroupId, ObservationId, SampleId, SourceId, TargetId};
+use crate::fingerprint::{checked_table_fingerprint, data_plan_fingerprint, schema_fingerprint};
+use crate::ids::SourceId;
 use crate::model::DatasetSchema;
 use crate::plan::DataPlan;
 use crate::relation::SampleRelationTable;
+use crate::shared::Shared;
 
 pub const COORDINATOR_DATA_PLAN_ENVELOPE_SCHEMA_VERSION: u32 = 1;
 pub const COORDINATOR_DATA_PLAN_ENVELOPE_SCHEMA_VERSION_V2: u32 = 2;
@@ -17,119 +21,6 @@ pub const COORDINATOR_BRANCH_VIEW_SCHEMA_ID: &str =
 
 fn default_coordinator_data_plan_envelope_schema_version() -> u32 {
     COORDINATOR_DATA_PLAN_ENVELOPE_SCHEMA_VERSION
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CoordinatorEntityUnitLevel {
-    PhysicalSample,
-    SourceSample,
-    #[default]
-    Observation,
-    Combo,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CoordinatorRelation {
-    #[serde(default)]
-    pub unit_level: CoordinatorEntityUnitLevel,
-    #[serde(default)]
-    pub unit_id: Option<String>,
-    pub observation_id: ObservationId,
-    pub sample_id: SampleId,
-    #[serde(default)]
-    pub source_id: Option<SourceId>,
-    #[serde(default)]
-    pub rep_id: Option<String>,
-    #[serde(default)]
-    pub target_id: Option<TargetId>,
-    #[serde(default)]
-    pub group_id: Option<GroupId>,
-    #[serde(default)]
-    pub origin_sample_id: Option<SampleId>,
-    #[serde(default)]
-    pub derived_unit_id: Option<String>,
-    #[serde(default)]
-    pub component_observation_ids: Vec<ObservationId>,
-    #[serde(default)]
-    pub sample_influence_weight: Option<f64>,
-    #[serde(default)]
-    pub quality_flag: Option<String>,
-    #[serde(default)]
-    pub is_augmented: bool,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub excluded: bool,
-    // Metadata + tags carried from the source `SampleRelation` so `by_metadata`
-    // and `by_tag` branch views filter natively in the in-memory provider.
-    // Skipped when empty so existing coordinator relations stay byte-identical.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub metadata: BTreeMap<String, serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tags: Vec<String>,
-}
-
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
-impl CoordinatorRelation {
-    pub fn new(observation_id: ObservationId, sample_id: SampleId) -> Self {
-        Self {
-            observation_id,
-            sample_id,
-            unit_level: CoordinatorEntityUnitLevel::Observation,
-            unit_id: None,
-            source_id: None,
-            rep_id: None,
-            target_id: None,
-            group_id: None,
-            origin_sample_id: None,
-            derived_unit_id: None,
-            component_observation_ids: Vec::new(),
-            sample_influence_weight: None,
-            quality_flag: None,
-            is_augmented: false,
-            excluded: false,
-            metadata: BTreeMap::new(),
-            tags: Vec::new(),
-        }
-    }
-
-    pub fn effective_unit_id(&self) -> Result<String> {
-        for (label, value) in [
-            ("unit_id", &self.unit_id),
-            ("rep_id", &self.rep_id),
-            ("derived_unit_id", &self.derived_unit_id),
-            ("quality_flag", &self.quality_flag),
-        ] {
-            if value
-                .as_ref()
-                .is_some_and(|text| text.trim().is_empty() || text.chars().any(char::is_control))
-            {
-                return Err(DataError::Validation(format!(
-                    "relation `{}` has invalid {label}",
-                    self.observation_id
-                )));
-            }
-        }
-        if let Some(unit_id) = &self.unit_id {
-            return Ok(unit_id.clone());
-        }
-        match self.unit_level {
-            CoordinatorEntityUnitLevel::PhysicalSample => Ok(self.sample_id.to_string()),
-            CoordinatorEntityUnitLevel::Observation => Ok(self.observation_id.to_string()),
-            CoordinatorEntityUnitLevel::SourceSample => self
-                .source_id
-                .as_ref()
-                .map(|source| format!("{}::{source}", self.sample_id))
-                .ok_or_else(|| {
-                    DataError::Validation("source_sample relation requires source_id".into())
-                }),
-            CoordinatorEntityUnitLevel::Combo => self.derived_unit_id.clone().ok_or_else(|| {
-                DataError::Validation("combo relation requires derived_unit_id".into())
-            }),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -330,118 +221,6 @@ impl CoordinatorBranchView {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct CoordinatorRelationSet {
-    #[serde(default)]
-    pub records: Vec<CoordinatorRelation>,
-}
-
-impl CoordinatorRelationSet {
-    pub fn validate(&self) -> Result<()> {
-        if self.records.is_empty() {
-            return Err(DataError::Validation(
-                "coordinator relation set contains no records".to_string(),
-            ));
-        }
-        let mut seen = BTreeSet::new();
-        let mut units = BTreeSet::new();
-        let combo = |row: &CoordinatorRelation| row.unit_level == CoordinatorEntityUnitLevel::Combo;
-        let mut samples = BTreeMap::new();
-        if self.records.iter().any(combo) {
-            let rows = self.records.iter();
-            samples.extend(rows.map(|row| (&row.observation_id, &row.sample_id)));
-        }
-        for record in &self.records {
-            if !seen.insert(&record.observation_id) {
-                return Err(DataError::Validation(format!(
-                    "duplicate coordinator observation `{}`",
-                    record.observation_id
-                )));
-            }
-            if !units.insert(record.effective_unit_id()?) {
-                return Err(DataError::Validation(
-                    "coordinator relations contain duplicate unit IDs".into(),
-                ));
-            }
-            if record
-                .sample_influence_weight
-                .is_some_and(|weight| !weight.is_finite() || weight <= 0.0)
-            {
-                return Err(DataError::Validation(
-                    "relation sample_influence_weight must be finite and positive".into(),
-                ));
-            }
-            if record.unit_level != CoordinatorEntityUnitLevel::Combo
-                && !record.component_observation_ids.is_empty()
-            {
-                return Err(DataError::Validation(
-                    "component observations require a combo relation".into(),
-                ));
-            }
-            if record.unit_level == CoordinatorEntityUnitLevel::Combo {
-                if record.derived_unit_id.is_none()
-                    || record.component_observation_ids.is_empty()
-                    || record
-                        .origin_sample_id
-                        .as_ref()
-                        .is_some_and(|origin| origin != &record.sample_id)
-                {
-                    return Err(DataError::Validation(
-                        "combo relation has invalid identity or components".into(),
-                    ));
-                }
-                let mut components = BTreeSet::new();
-                for component in &record.component_observation_ids {
-                    if component == &record.observation_id
-                        || !components.insert(component)
-                        || samples.get(component) != Some(&&record.sample_id)
-                    {
-                        return Err(DataError::Validation(
-                            "combo component is missing, repeated or belongs to another sample"
-                                .into(),
-                        ));
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// The shared DAG relation-set identity, distinct from the source-table key.
-    pub fn fingerprint(&self) -> Result<String> {
-        self.validate()?;
-        #[derive(Serialize, Deserialize)]
-        struct CanonicalRecord {
-            effective_unit_id: String,
-            #[serde(flatten)]
-            relation: CoordinatorRelation,
-        }
-        let mut records = self
-            .records
-            .iter()
-            .map(|relation| {
-                Ok(CanonicalRecord {
-                    effective_unit_id: relation.effective_unit_id()?,
-                    relation: relation.clone(),
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        records.sort_by(|a, b| {
-            (
-                &a.effective_unit_id,
-                &a.relation.observation_id,
-                &a.relation.sample_id,
-            )
-                .cmp(&(
-                    &b.effective_unit_id,
-                    &b.relation.observation_id,
-                    &b.relation.sample_id,
-                ))
-        });
-        crate::fingerprint::typed_fingerprint(&records)
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CoordinatorDataPlanEnvelope {
     #[serde(default = "default_coordinator_data_plan_envelope_schema_version")]
@@ -458,7 +237,7 @@ pub struct CoordinatorDataPlanEnvelope {
     pub target_content_fingerprint: Option<String>,
     pub plan: DataPlan,
     #[serde(default)]
-    pub coordinator_relations: Option<CoordinatorRelationSet>,
+    pub coordinator_relations: Option<Shared<CoordinatorRelationSet>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub predict_cohort: Option<crate::PredictCohort>,
     #[serde(default)]
@@ -481,7 +260,7 @@ struct CoordinatorEnvelopeWire {
     target_content_fingerprint: Option<String>,
     plan: DataPlan,
     #[serde(default)]
-    coordinator_relations: Option<CoordinatorRelationSet>,
+    coordinator_relations: Option<Shared<CoordinatorRelationSet>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     predict_cohort: Option<crate::PredictCohort>,
     #[serde(default)]
@@ -591,10 +370,11 @@ impl CoordinatorDataPlanEnvelope {
         }
         let schema_fingerprint = schema_fingerprint(schema)?;
         let plan_fingerprint = data_plan_fingerprint(&plan)?;
-        let relation_fingerprint = relations.map(sample_relation_fingerprint).transpose()?;
+        let relation_fingerprint = relations.map(checked_table_fingerprint).transpose()?;
         let coordinator_relations = relations
-            .map(coordinator_relations_from_sample_table)
-            .transpose()?;
+            .map(coordinator_rows)
+            .transpose()?
+            .map(Shared::from);
         let envelope = Self {
             schema_version: COORDINATOR_DATA_PLAN_ENVELOPE_SCHEMA_VERSION,
             schema_fingerprint,
@@ -662,6 +442,11 @@ impl CoordinatorDataPlanEnvelope {
             });
         }
         if let Some(relations) = &self.coordinator_relations {
+            if relations.records.is_empty() {
+                return Err(DataError::Validation(
+                    "coordinator relation set contains no records".to_string(),
+                ));
+            }
             relations.validate()?;
         }
         if let Some(relation_fingerprint) = &self.relation_fingerprint {
@@ -686,6 +471,13 @@ pub fn coordinator_relations_from_sample_table(
     relations: &SampleRelationTable,
 ) -> Result<CoordinatorRelationSet> {
     relations.validate()?;
+    let converted = coordinator_rows(relations)?;
+    converted.validate()?;
+    Ok(converted)
+}
+
+/// The rows of a checked table, in the order of their observations.
+fn coordinator_rows(relations: &SampleRelationTable) -> Result<CoordinatorRelationSet> {
     let sample_of = relations.sample_of_observations();
     let mut records = relations
         .rows
@@ -727,13 +519,15 @@ pub fn coordinator_relations_from_sample_table(
         })
         .collect::<Result<Vec<_>>>()?;
     records.sort_by(|left, right| left.observation_id.cmp(&right.observation_id));
-    let converted = CoordinatorRelationSet { records };
-    converted.validate()?;
-    Ok(converted)
+    Ok(CoordinatorRelationSet { records })
 }
 
 pub(crate) fn validate_fingerprint(label: &str, value: &str) -> Result<()> {
-    if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if value.len() != 64
+        || !value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
         return Err(DataError::Validation(format!(
             "{label} fingerprint must be a 64-character hex digest"
         )));
@@ -744,6 +538,7 @@ pub(crate) fn validate_fingerprint(label: &str, value: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::SampleId;
 
     fn load_schema() -> DatasetSchema {
         serde_json::from_str(include_str!(

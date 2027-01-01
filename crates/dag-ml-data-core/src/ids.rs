@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -31,7 +32,7 @@ fn validate_identifier(value: &str) -> Result<()> {
 
 /// Check the name of a data item: any text of 1 to 128 characters without a
 /// control character. Names are compared byte for byte and never changed.
-fn validate_data_name(value: &str) -> Result<()> {
+pub(crate) fn validate_data_name(value: &str) -> Result<()> {
     let reason = if value.trim().is_empty() {
         "name is empty"
     } else if value.chars().count() > 128 {
@@ -51,13 +52,13 @@ macro_rules! define_id {
     ($name:ident, $validate:ident) => {
         #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
         #[serde(try_from = "String", into = "String")]
-        pub struct $name(String);
+        pub struct $name(Arc<str>);
 
         impl $name {
             pub fn new(value: impl Into<String>) -> Result<Self> {
                 let value = value.into();
                 $validate(&value)?;
-                Ok(Self(value))
+                Ok(Self(value.into()))
             }
 
             pub fn as_str(&self) -> &str {
@@ -75,7 +76,7 @@ macro_rules! define_id {
 
         impl From<$name> for String {
             fn from(value: $name) -> Self {
-                value.0
+                value.0.as_ref().into()
             }
         }
 

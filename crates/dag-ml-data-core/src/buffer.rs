@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::content_hash::StreamingHasher;
-use crate::coordinator::CoordinatorRelationSet;
+use crate::coordinator_relation::CoordinatorRelationSet;
 use crate::error::{DataError, Result};
 use crate::handle::{CoordinatorFeatureBlock, CoordinatorFeatureBlockF64, CoordinatorFeatureTable};
 use crate::ids::{ObservationId, RepresentationId, SourceId};
@@ -988,7 +988,7 @@ fn validate_feature_shape(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::coordinator::CoordinatorRelation;
+    use crate::coordinator_relation::CoordinatorRelation;
     use crate::handle::CoordinatorFeatureRow;
     use crate::ids::{SampleId, TargetId};
 

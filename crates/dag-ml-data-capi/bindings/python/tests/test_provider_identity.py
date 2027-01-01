@@ -103,7 +103,7 @@ def test_duplicate_rows_are_refused_with_their_name() -> None:
     envelope = _envelope()
     records = envelope["coordinator_relations"]["records"]
     records.append(copy.deepcopy(records[1]))
-    with pytest.raises(RuntimeError, match=r"duplicate coordinator observation `obs\.S001\.base`"):
+    with pytest.raises(RuntimeError, match=r"duplicate observation relation `obs\.S001\.base`"):
         _provider(envelope=envelope)
 
 

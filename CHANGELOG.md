@@ -8,6 +8,22 @@ Coordinator-envelope and other wire-shape changes follow
 [ADR-02](docs/adr/ADR-02-schema-evolution-sla.md); deprecations follow
 [ADR-14](docs/adr/ADR-14-deprecation-policy.md).
 
+## [0.5.0] - Unreleased
+
+### Changed
+
+- **Breaking:** the coordinator relations, their checks and their fingerprint are the ones of
+  DAG-ML, which now uses these Rust types directly. A relation set refuses a sample with two
+  targets or two groups, and unknown fields. An external test cohort refuses synthetic rows and
+  rows that share a declared origin or an independent unit with the training rows. The JSON and
+  the fingerprints are the same.
+- Names are shared texts: a copy of a `SampleId` or of another ID holds the same text.
+- `Shared` holds a checked value that several owners read. An envelope, a cohort and a handle
+  store share one relation set, which is checked once and signed once. `NameList` and `Matrix`
+  are the same for lists of names and for values.
+- A fingerprint is computed from the value. It was written to JSON, read again and written a
+  second time.
+
 ## [0.4.0] - 2026-12-30
 
 ### Changed

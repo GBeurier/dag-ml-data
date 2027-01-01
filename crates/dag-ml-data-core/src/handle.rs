@@ -1,15 +1,16 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
 use crate::coordinator::{
     parse_native_branch_view_filter, validate_fingerprint, CoordinatorDataPlanEnvelope,
-    CoordinatorRelation, CoordinatorRelationSet,
 };
+use crate::coordinator_relation::{CoordinatorRelation, CoordinatorRelationSet};
 use crate::error::{DataError, Result};
 use crate::ids::{ObservationId, RepresentationId, SampleId, SourceId, TargetId};
 use crate::model::DataView;
+use crate::shared::Shared;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -368,9 +369,9 @@ pub struct CoordinatorHandleArena {
     owner_controller: String,
     next_handle: RefCell<u64>,
     records: RefCell<BTreeMap<u64, CoordinatorDataHandleRecord>>,
-    data_relations: RefCell<BTreeMap<u64, CoordinatorRelationSet>>,
+    data_relations: RefCell<BTreeMap<u64, Shared<CoordinatorRelationSet>>>,
     view_records: RefCell<BTreeMap<u64, CoordinatorDataViewRecord>>,
-    view_relations: RefCell<BTreeMap<u64, CoordinatorRelationSet>>,
+    view_relations: RefCell<BTreeMap<u64, Shared<CoordinatorRelationSet>>>,
 }
 
 impl CoordinatorHandleArena {
@@ -468,20 +469,13 @@ impl CoordinatorHandleArena {
                 ))
             })?;
         let selectors = resolved_view_labels(view, &parent)?;
-        let scoped = relations
-            .records
-            .into_iter()
-            .filter(|relation| {
-                selectors.iter().all(|(key, label)| {
-                    relation
-                        .metadata
-                        .get(*key)
-                        .and_then(serde_json::Value::as_str)
-                        == Some(*label)
-                })
+        let labelled = relations.records.iter().filter(|relation| {
+            selectors.iter().all(|(key, label)| {
+                let value = relation.metadata.get(*key);
+                value.and_then(serde_json::Value::as_str) == Some(*label)
             })
-            .collect::<Vec<_>>();
-        let filtered = filter_relations(&scoped, view)?;
+        });
+        let filtered = filter_relations(labelled, view)?;
         let sample_count = unique_sample_count(&filtered);
         let relation_record_count = filtered.len();
         let handle = CoordinatorHandleRef {
@@ -499,9 +493,10 @@ impl CoordinatorHandleArena {
         self.view_records
             .borrow_mut()
             .insert(handle.handle, record.clone());
-        self.view_relations
-            .borrow_mut()
-            .insert(handle.handle, CoordinatorRelationSet { records: filtered });
+        self.view_relations.borrow_mut().insert(
+            handle.handle,
+            CoordinatorRelationSet { records: filtered }.into(),
+        );
         Ok(record)
     }
 
@@ -509,7 +504,7 @@ impl CoordinatorHandleArena {
         self.view_records.borrow().get(&handle).cloned()
     }
 
-    pub fn view_identity(&self, handle: u64) -> Result<CoordinatorRelationSet> {
+    pub fn view_identity(&self, handle: u64) -> Result<Shared<CoordinatorRelationSet>> {
         self.view_relations
             .borrow()
             .get(&handle)
@@ -520,7 +515,7 @@ impl CoordinatorHandleArena {
             })
     }
 
-    pub fn data_identity(&self, handle: u64) -> Result<CoordinatorRelationSet> {
+    pub fn data_identity(&self, handle: u64) -> Result<Shared<CoordinatorRelationSet>> {
         // A handle is only "unknown" if it is absent from the data-handle
         // registry. A live handle materialized without scoped relations is
         // present in `records` but has no `data_relations` entry — that is a
@@ -845,7 +840,7 @@ fn validate_request_against_envelope(
 fn materialization_relations<'a>(
     envelope: &'a CoordinatorDataPlanEnvelope,
     request: &CoordinatorDataMaterializationRequest,
-) -> Result<Option<&'a CoordinatorRelationSet>> {
+) -> Result<Option<&'a Shared<CoordinatorRelationSet>>> {
     let prediction = request.phase.eq_ignore_ascii_case("predict")
         || request.phase.eq_ignore_ascii_case("explain");
     if let Some(cohort) = &request.predict_cohort {
@@ -879,9 +874,9 @@ fn materialization_relations<'a>(
 }
 
 fn scoped_relations_for_materialization(
-    relations: &CoordinatorRelationSet,
+    relations: &Shared<CoordinatorRelationSet>,
     request: &CoordinatorDataMaterializationRequest,
-) -> Result<CoordinatorRelationSet> {
+) -> Result<Shared<CoordinatorRelationSet>> {
     relations.validate()?;
     if request.source_ids.is_empty() {
         return Ok(relations.clone());
@@ -905,7 +900,7 @@ fn scoped_relations_for_materialization(
             request.input_name, request.node_id
         )));
     }
-    let scoped = CoordinatorRelationSet { records: scoped };
+    let scoped = Shared::from(CoordinatorRelationSet { records: scoped });
     scoped.validate()?;
     Ok(scoped)
 }
@@ -993,158 +988,72 @@ fn resolved_view_labels<'a>(
     Ok(selectors)
 }
 
-fn filter_relations(
-    relations: &[CoordinatorRelation],
+fn filter_relations<'a>(
+    relations: impl Iterator<Item = &'a CoordinatorRelation>,
     view: &DataView,
 ) -> Result<Vec<CoordinatorRelation>> {
-    let sample_filter = view
-        .sample_ids
-        .as_ref()
-        .map(|sample_ids| sample_ids.iter().collect::<BTreeSet<_>>());
-    let source_filter = view
-        .source_ids
-        .as_ref()
-        .map(|source_ids| source_ids.iter().collect::<BTreeSet<_>>());
-    // When both `view.source_ids` and `view.branch_view` constrain sources, the
-    // two are composed as intersection: a relation must pass both filters.
-    // `source_ids` is the materialization scope (sources loaded into the parent
-    // handle); the branch selector is the subset this branch cares about.
-    // Intersection prevents a branch from silently widening past what was
-    // actually materialized.
-    let mut branch_source_filter: Option<BTreeSet<&SourceId>> = None;
-    let mut branch_metadata_filter: Option<&BTreeMap<String, serde_json::Value>> = None;
-    let mut branch_tag_filter: Option<BTreeSet<&String>> = None;
-    let mut branch_native_filter = None;
-    if let Some(branch_view) = view.branch_view.as_ref() {
-        match branch_view.mode {
-            crate::coordinator::CoordinatorBranchViewMode::BySource => {
-                branch_source_filter = Some(
-                    branch_view
-                        .selector
-                        .source_ids
-                        .iter()
-                        .collect::<BTreeSet<_>>(),
-                );
-            }
-            // A relation matches a `by_metadata` selector iff its own metadata
-            // contains every selector key with an equal value; `by_tag` iff its
-            // tags contain every selector tag.
-            crate::coordinator::CoordinatorBranchViewMode::ByMetadata => {
-                branch_metadata_filter = Some(&branch_view.selector.metadata);
-            }
-            crate::coordinator::CoordinatorBranchViewMode::ByTag => {
-                branch_tag_filter = Some(branch_view.selector.tags.iter().collect::<BTreeSet<_>>());
-            }
-            crate::coordinator::CoordinatorBranchViewMode::Separation => {}
-            crate::coordinator::CoordinatorBranchViewMode::ByFilter => {
-                let filter = branch_view.selector.filter.as_ref().ok_or_else(|| {
-                    DataError::Validation(format!(
-                        "coordinator branch view `{}` mode=by_filter requires filter",
-                        branch_view.view_id
-                    ))
-                })?;
-                branch_native_filter = Some(parse_native_branch_view_filter(
-                    filter,
-                    &format!("coordinator branch view `{}`", branch_view.view_id),
-                )?);
-            }
+    use crate::coordinator::CoordinatorBranchViewMode as Mode;
+    let branch = view.branch_view.as_ref();
+    let filter = match branch {
+        Some(branch) if branch.mode == Mode::ByFilter => {
+            let filter = branch.selector.filter.as_ref().ok_or_else(|| {
+                DataError::Validation(format!(
+                    "coordinator branch view `{}` mode=by_filter requires filter",
+                    branch.view_id
+                ))
+            })?;
+            let label = format!("coordinator branch view `{}`", branch.view_id);
+            Some(parse_native_branch_view_filter(filter, &label)?)
         }
-    }
-    let mut filtered = relations
-        .iter()
-        .enumerate()
-        .filter(|relation| {
-            let relation = relation.1;
-            sample_filter
-                .as_ref()
-                .map(|samples| samples.contains(&relation.sample_id))
-                .unwrap_or(true)
+        _ => None,
+    };
+    let samples = view.sample_ids.as_ref().map(|ids| {
+        let places = ids.iter().zip(0..);
+        places.collect::<HashMap<_, usize>>()
+    });
+    let of_source = |sources: &[SourceId], row: &CoordinatorRelation| {
+        let source = row.source_id.as_ref();
+        source.is_some_and(|source| sources.contains(source))
+    };
+    let holds = |cells: &BTreeMap<String, serde_json::Value>, row: &CoordinatorRelation| {
+        let mut cells = cells.iter();
+        cells.all(|(key, value)| row.metadata.get(key) == Some(value))
+    };
+    let tagged =
+        |tags: &[String], row: &CoordinatorRelation| tags.iter().all(|tag| row.tags.contains(tag));
+    // The sources of the view and those of its branch both apply, so that a branch never
+    // reads more than what was materialized.
+    let in_branch = |row: &CoordinatorRelation| match branch {
+        None => true,
+        Some(branch) => match branch.mode {
+            Mode::BySource => of_source(&branch.selector.source_ids, row),
+            Mode::ByMetadata => holds(&branch.selector.metadata, row),
+            Mode::ByTag => tagged(&branch.selector.tags, row),
+            Mode::Separation => true,
+            Mode::ByFilter => filter.as_ref().is_some_and(|filter| {
+                holds(&filter.metadata_equals, row) && tagged(&filter.tags_all, row)
+            }),
+        },
+    };
+    let sources = view.source_ids.as_deref();
+    let mut kept = relations
+        .filter(|row| {
+            let listed = |samples: &HashMap<_, _>| samples.contains_key(&row.sample_id);
+            samples.as_ref().is_none_or(listed)
         })
-        .filter(|relation| {
-            let relation = relation.1;
-            source_filter
-                .as_ref()
-                .map(|sources| {
-                    relation
-                        .source_id
-                        .as_ref()
-                        .map(|source_id| sources.contains(source_id))
-                        .unwrap_or(false)
-                })
-                .unwrap_or(true)
-        })
-        .filter(|relation| {
-            let relation = relation.1;
-            branch_source_filter
-                .as_ref()
-                .map(|sources| {
-                    relation
-                        .source_id
-                        .as_ref()
-                        .map(|source_id| sources.contains(source_id))
-                        .unwrap_or(false)
-                })
-                .unwrap_or(true)
-        })
-        .filter(|relation| {
-            let relation = relation.1;
-            branch_metadata_filter
-                .map(|selector| {
-                    selector
-                        .iter()
-                        .all(|(key, value)| relation.metadata.get(key) == Some(value))
-                })
-                .unwrap_or(true)
-        })
-        .filter(|relation| {
-            let relation = relation.1;
-            branch_tag_filter
-                .as_ref()
-                .map(|tags| tags.iter().all(|tag| relation.tags.contains(tag)))
-                .unwrap_or(true)
-        })
-        .filter(|relation| {
-            let relation = relation.1;
-            branch_native_filter
-                .as_ref()
-                .map(|filter| {
-                    filter
-                        .metadata_equals
-                        .iter()
-                        .all(|(key, value)| relation.metadata.get(key) == Some(value))
-                        && filter
-                            .tags_all
-                            .iter()
-                            .all(|tag| relation.tags.contains(tag))
-                })
-                .unwrap_or(true)
-        })
-        .filter(|relation| view.include_augmented || !relation.1.is_augmented)
-        .filter(|relation| view.include_excluded || !relation.1.excluded)
-        .map(|(idx, relation)| (idx, relation.clone()))
+        .filter(|row| sources.is_none_or(|sources| of_source(sources, row)) && in_branch(row))
+        .filter(|row| view.include_augmented || !row.is_augmented)
+        .filter(|row| view.include_excluded || !row.excluded)
         .collect::<Vec<_>>();
-    if filtered.is_empty() {
+    if kept.is_empty() {
         return Err(DataError::Validation(
             "data view selected no coordinator relations".to_string(),
         ));
     }
-    if let Some(sample_ids) = &view.sample_ids {
-        let sample_order = sample_ids
-            .iter()
-            .enumerate()
-            .map(|(idx, sample_id)| (sample_id, idx))
-            .collect::<BTreeMap<_, _>>();
-        filtered.sort_by_key(|(idx, relation)| {
-            (
-                sample_order
-                    .get(&relation.sample_id)
-                    .copied()
-                    .unwrap_or(usize::MAX),
-                *idx,
-            )
-        });
+    if let Some(samples) = &samples {
+        kept.sort_by_key(|row| samples[&row.sample_id]);
     }
-    Ok(filtered.into_iter().map(|(_, relation)| relation).collect())
+    Ok(kept.into_iter().cloned().collect())
 }
 
 fn unique_sample_count(relations: &[CoordinatorRelation]) -> usize {

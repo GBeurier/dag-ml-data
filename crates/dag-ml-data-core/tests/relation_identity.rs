@@ -7,7 +7,7 @@ use dag_ml_data_core::{
     coordinator_relations_from_sample_table, AugmentationMetadata, CoordinatorEntityUnitLevel,
     CoordinatorRelation, CoordinatorRelationSet, FoldAssignment, FoldPartitionMode, FoldSet,
     FoldTrainExclusion, GroupId, ObservationId, OriginId, PredictCohort, PredictCohortRole,
-    RepetitionId, SampleId, SampleRelation, SampleRelationTable, SourceId, TargetId,
+    RepetitionId, SampleId, SampleRelation, SampleRelationTable, Shared, SourceId, TargetId,
 };
 use serde_json::json;
 
@@ -645,9 +645,9 @@ fn external_test_rows_share_no_sample_and_no_origin_with_training() {
     let mut training_child = relation("aug.train", "S9");
     training_child.origin_sample_id = Some(sample("S3"));
     training_child.is_augmented = true;
-    let training = CoordinatorRelationSet {
+    let training = Shared::from(CoordinatorRelationSet {
         records: vec![relation("obs.1", "S1"), training_child],
-    };
+    });
 
     external_test(vec![relation("obs.2", "S2")], "a", "b")
         .validate_disjoint(&training)
@@ -658,13 +658,15 @@ fn external_test_rows_share_no_sample_and_no_origin_with_training() {
     // A new sample ID whose origin was used for training.
     let mut from_training = relation("aug.test", "S4");
     from_training.origin_sample_id = Some(sample("S1"));
-    from_training.is_augmented = true;
     let same_origin = external_test(vec![from_training], "a", "b");
     // The measured sample from which a training row was made.
     let origin_of_training = external_test(vec![relation("obs.3", "S3")], "a", "b");
     for cohort in [same_sample, same_origin, origin_of_training] {
         let error = cohort.validate_disjoint(&training).unwrap_err();
-        assert!(error.to_string().contains("overlaps training"), "{error}");
+        assert!(
+            error.to_string().contains("overlaps CV relation"),
+            "{error}"
+        );
     }
 }
 

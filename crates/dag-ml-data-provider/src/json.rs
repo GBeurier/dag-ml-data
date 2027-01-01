@@ -340,6 +340,7 @@ mod tests {
         let expected_records = expected
             .coordinator_relations
             .unwrap()
+            .into_value()
             .records
             .into_iter()
             .filter(|relation| {

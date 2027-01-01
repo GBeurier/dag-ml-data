@@ -1,9 +1,10 @@
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::error::Result;
 use crate::model::DatasetSchema;
 use crate::plan::DataPlan;
-use crate::relation::{FoldSet, SampleRelationTable};
+use crate::relation::{FoldSet, SampleRelation, SampleRelationTable};
 
 pub fn schema_fingerprint(schema: &DatasetSchema) -> Result<String> {
     let mut canonical = schema.clone();
@@ -19,31 +20,30 @@ pub fn schema_fingerprint(schema: &DatasetSchema) -> Result<String> {
         .folds
         .sort_by(|left, right| left.id.cmp(&right.id));
 
-    let json = canonical_typed_json(&canonical)?;
-    let digest = Sha256::digest(json);
-    Ok(to_hex(&digest))
+    typed_fingerprint(&canonical)
 }
 
 pub fn data_plan_fingerprint(plan: &DataPlan) -> Result<String> {
     plan.validate()?;
-    let json = canonical_typed_json(plan)?;
-    let digest = Sha256::digest(json);
-    Ok(to_hex(&digest))
+    typed_fingerprint(plan)
 }
 
 pub fn sample_relation_fingerprint(relations: &SampleRelationTable) -> Result<String> {
-    let mut canonical = relations.clone();
-    canonical.validate()?;
-    canonical.rows.sort_by(|left, right| {
-        left.observation_id
-            .cmp(&right.observation_id)
-            .then_with(|| left.sample_id.cmp(&right.sample_id))
-            .then_with(|| left.source_id.cmp(&right.source_id))
-    });
+    relations.validate()?;
+    checked_table_fingerprint(relations)
+}
 
-    let json = canonical_typed_json(&canonical)?;
-    let digest = Sha256::digest(json);
-    Ok(to_hex(&digest))
+pub(crate) fn checked_table_fingerprint(relations: &SampleRelationTable) -> Result<String> {
+    let mut rows = relations.rows.iter().collect::<Vec<_>>();
+    rows.sort_by(|left, right| {
+        let left = (&left.observation_id, &left.sample_id, &left.source_id);
+        left.cmp(&(&right.observation_id, &right.sample_id, &right.source_id))
+    });
+    #[derive(Serialize)]
+    struct Table<'a> {
+        rows: Vec<&'a SampleRelation>,
+    }
+    typed_fingerprint(&Table { rows })
 }
 
 pub fn fold_set_fingerprint(fold_set: &FoldSet) -> Result<String> {
@@ -69,22 +69,9 @@ pub fn fold_set_fingerprint(fold_set: &FoldSet) -> Result<String> {
     Ok(to_hex(&digest))
 }
 
-/// Normalize nested JSON maps without changing the published order of typed
-/// struct fields. This is invariant under serde_json's additive preserve_order
-/// feature, including when enabled only by a downstream dependency.
-fn canonical_typed_json<T: serde::Serialize + serde::de::DeserializeOwned>(
-    value: &T,
-) -> Result<Vec<u8>> {
-    let mut json = serde_json::to_value(value)?;
-    json.sort_all_objects();
-    let canonical: T = serde_json::from_value(json)?;
-    Ok(serde_json::to_vec(&canonical)?)
-}
-
-pub(crate) fn typed_fingerprint<T: serde::Serialize + serde::de::DeserializeOwned>(
-    value: &T,
-) -> Result<String> {
-    Ok(to_hex(&Sha256::digest(canonical_typed_json(value)?)))
+/// Sign the JSON of a value: its maps are sorted and its struct fields keep their order.
+pub(crate) fn typed_fingerprint<T: Serialize>(value: &T) -> Result<String> {
+    Ok(to_hex(&Sha256::digest(crate::stable_json::to_vec(value)?)))
 }
 
 fn remove_empty_fold_set_maps(value: &mut serde_json::Value) {
@@ -118,7 +105,7 @@ fn remove_empty_fold_set_maps(value: &mut serde_json::Value) {
     }
 }
 
-fn to_hex(bytes: &[u8]) -> String {
+pub(crate) fn to_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         use std::fmt::Write;

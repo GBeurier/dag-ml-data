@@ -1,8 +1,8 @@
 //! Shared V2 cohort identity. Phase scheduling and fitting policy belong to DAG.
 use crate::coordinator::validate_fingerprint;
-use crate::{CoordinatorRelationSet, DataError, Result, SampleId};
+use crate::{CoordinatorRelation, CoordinatorRelationSet, DataError, Result, SampleId, Shared};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -11,6 +11,9 @@ pub enum PredictCohortRole {
     Inference,
 }
 
+/// The rows of a prediction. They never supplement the training relations: cross-validation,
+/// OOF, selection and training read those only. The lists of physical and origin samples keep
+/// a producer from changing the cohort by dropping or reordering relation records.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PredictCohort {
@@ -19,52 +22,53 @@ pub struct PredictCohort {
     pub origin_sample_ids: Vec<SampleId>,
     pub target_names: Vec<String>,
     pub relation_fingerprint: String,
-    pub relations: CoordinatorRelationSet,
+    pub relations: Shared<CoordinatorRelationSet>,
     pub data_content_fingerprint: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_content_fingerprint: Option<String>,
     pub cohort_fingerprint: String,
 }
 
-#[derive(Serialize, Deserialize)]
-struct FingerprintInput {
+#[derive(Serialize)]
+struct FingerprintInput<'a> {
     role: PredictCohortRole,
-    physical_sample_ids: Vec<SampleId>,
-    origin_sample_ids: Vec<SampleId>,
-    target_names: Vec<String>,
-    relation_fingerprint: String,
-    relations: CoordinatorRelationSet,
-    data_content_fingerprint: String,
-    target_content_fingerprint: Option<String>,
+    physical_sample_ids: &'a [SampleId],
+    origin_sample_ids: &'a [SampleId],
+    target_names: &'a [String],
+    relation_fingerprint: &'a str,
+    relations: &'a CoordinatorRelationSet,
+    data_content_fingerprint: &'a str,
+    target_content_fingerprint: Option<&'a str>,
+}
+
+fn invalid<T>(message: impl Into<String>) -> Result<T> {
+    Err(DataError::Validation(message.into()))
+}
+
+/// The sample that a row comes from.
+fn origin(row: &CoordinatorRelation) -> &SampleId {
+    row.origin_sample_id.as_ref().unwrap_or(&row.sample_id)
+}
+
+fn sorted<'a>(ids: impl Iterator<Item = &'a SampleId>) -> Vec<SampleId> {
+    let ids = ids.collect::<BTreeSet<_>>();
+    ids.into_iter().cloned().collect()
 }
 
 impl PredictCohort {
+    /// Build the cohort from its relation records. They are the only source of the physical and
+    /// origin identities, which are sorted sets: the cohort does not depend on the row order.
     pub fn from_relations(
         role: PredictCohortRole,
-        relations: CoordinatorRelationSet,
+        relations: impl Into<Shared<CoordinatorRelationSet>>,
         target_names: Vec<String>,
         data_content_fingerprint: String,
         target_content_fingerprint: Option<String>,
     ) -> Result<Self> {
+        let relations = relations.into();
         let mut cohort = Self {
-            physical_sample_ids: relations
-                .records
-                .iter()
-                .map(|row| row.sample_id.clone())
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect(),
-            origin_sample_ids: relations
-                .records
-                .iter()
-                .map(|row| {
-                    row.origin_sample_id
-                        .clone()
-                        .unwrap_or_else(|| row.sample_id.clone())
-                })
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect(),
+            physical_sample_ids: sorted(relations.records.iter().map(|row| &row.sample_id)),
+            origin_sample_ids: sorted(relations.records.iter().map(origin)),
             relation_fingerprint: relations.fingerprint()?,
             role,
             relations,
@@ -79,24 +83,35 @@ impl PredictCohort {
 
     fn validate_members(&self) -> Result<()> {
         for (label, ids) in [
-            ("physical", &self.physical_sample_ids),
-            ("origin", &self.origin_sample_ids),
+            ("physical_sample_ids", &self.physical_sample_ids),
+            ("origin_sample_ids", &self.origin_sample_ids),
         ] {
-            if ids.is_empty() || ids.windows(2).any(|pair| pair[0] >= pair[1]) {
-                return Err(DataError::Validation(format!(
-                    "predict cohort {label} IDs must be nonempty, sorted and unique"
-                )));
+            if ids.is_empty() {
+                return invalid(format!("predict cohort {label} must not be empty"));
+            }
+            if ids.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return invalid(format!(
+                    "predict cohort {label} must be strictly sorted and unique"
+                ));
             }
         }
-        let targets = self.target_names.iter().collect::<BTreeSet<_>>();
-        if targets.is_empty()
-            || targets.len() != self.target_names.len()
-            || self.target_names.iter().any(|name| name.trim().is_empty())
-        {
-            return Err(DataError::Validation(
-                "predict cohort target names must be nonempty and unique".into(),
-            ));
+        if self.target_names.is_empty() {
+            return invalid("predict cohort target_names must be a non-empty list");
         }
+        let mut names = HashSet::new();
+        for (index, name) in self.target_names.iter().enumerate() {
+            if name.trim().is_empty() {
+                return invalid(format!(
+                    "predict cohort target_names[{index}] must be a non-empty string"
+                ));
+            }
+            if !names.insert(name) {
+                return invalid(format!(
+                    "predict cohort target_names contains duplicate `{name}`"
+                ));
+            }
+        }
+        validate_fingerprint("predict cohort relation", &self.relation_fingerprint)?;
         validate_fingerprint(
             "predict cohort data content",
             &self.data_content_fingerprint,
@@ -104,37 +119,49 @@ impl PredictCohort {
         if let Some(target) = &self.target_content_fingerprint {
             validate_fingerprint("predict cohort target content", target)?;
         }
-        if (self.role == PredictCohortRole::ExternalTest)
-            != self.target_content_fingerprint.is_some()
-        {
-            return Err(DataError::Validation(
-                "external_test requires target content; inference forbids it".into(),
-            ));
+        match (self.role, &self.target_content_fingerprint) {
+            (PredictCohortRole::ExternalTest, None) => {
+                return invalid("external_test predict cohort requires target_content_fingerprint")
+            }
+            (PredictCohortRole::Inference, Some(_)) => {
+                return invalid(
+                    "inference predict cohort must not carry target_content_fingerprint",
+                )
+            }
+            _ => {}
         }
         self.relations.validate()?;
-        if self.relation_fingerprint != self.relations.fingerprint()? {
-            return Err(DataError::Validation(
-                "predict cohort relation fingerprint does not match relations".into(),
-            ));
+        // Synthetic rows are never scored as external test evidence.
+        if self.role == PredictCohortRole::ExternalTest {
+            if let Some(record) = self.relations.records.iter().find(|r| r.is_augmented) {
+                return invalid(format!(
+                    "external_test predict cohort contains augmented relation `{}`",
+                    record.observation_id
+                ));
+            }
         }
-        let samples = self
-            .relations
-            .records
-            .iter()
-            .map(|row| &row.sample_id)
-            .collect::<BTreeSet<_>>();
-        let origins = self
-            .relations
-            .records
-            .iter()
-            .map(|row| row.origin_sample_id.as_ref().unwrap_or(&row.sample_id))
-            .collect::<BTreeSet<_>>();
-        if samples != self.physical_sample_ids.iter().collect()
-            || origins != self.origin_sample_ids.iter().collect()
-        {
-            return Err(DataError::Validation(
-                "predict cohort IDs do not cover exactly its relations".into(),
-            ));
+        if self.relation_fingerprint != self.relations.fingerprint()? {
+            return invalid("predict cohort relation_fingerprint does not match relations");
+        }
+        let records = &self.relations.records;
+        let same = |ids: &[SampleId], rows: HashSet<&SampleId>| {
+            ids.len() == rows.len() && ids.iter().all(|id| rows.contains(id))
+        };
+        if !same(
+            &self.physical_sample_ids,
+            records.iter().map(|row| &row.sample_id).collect(),
+        ) {
+            return invalid(
+                "predict cohort physical_sample_ids do not exactly cover relation samples",
+            );
+        }
+        if !same(
+            &self.origin_sample_ids,
+            records.iter().map(origin).collect(),
+        ) {
+            return invalid(
+                "predict cohort origin_sample_ids do not exactly cover relation origins",
+            );
         }
         Ok(())
     }
@@ -143,45 +170,51 @@ impl PredictCohort {
         self.validate_members()?;
         crate::fingerprint::typed_fingerprint(&FingerprintInput {
             role: self.role,
-            physical_sample_ids: self.physical_sample_ids.clone(),
-            origin_sample_ids: self.origin_sample_ids.clone(),
-            target_names: self.target_names.clone(),
-            relation_fingerprint: self.relation_fingerprint.clone(),
-            relations: self.relations.clone(),
-            data_content_fingerprint: self.data_content_fingerprint.clone(),
-            target_content_fingerprint: self.target_content_fingerprint.clone(),
+            physical_sample_ids: &self.physical_sample_ids,
+            origin_sample_ids: &self.origin_sample_ids,
+            target_names: &self.target_names,
+            relation_fingerprint: &self.relation_fingerprint,
+            relations: &self.relations,
+            data_content_fingerprint: &self.data_content_fingerprint,
+            target_content_fingerprint: self.target_content_fingerprint.as_deref(),
         })
     }
 
     pub fn validate(&self) -> Result<()> {
         validate_fingerprint("predict cohort", &self.cohort_fingerprint)?;
         if self.cohort_fingerprint != self.fingerprint()? {
-            return Err(DataError::Validation(
-                "predict cohort fingerprint does not match content".into(),
-            ));
+            return invalid("predict cohort fingerprint does not match canonical content");
         }
         Ok(())
     }
 
-    pub fn validate_disjoint(&self, training_relations: &CoordinatorRelationSet) -> Result<()> {
+    /// Refuse an external test that shares a physical sample, an origin or an independent unit
+    /// with the training rows. Inference may predict a known sample again.
+    pub fn validate_disjoint(
+        &self,
+        training_relations: &Shared<CoordinatorRelationSet>,
+    ) -> Result<()> {
         self.validate()?;
         training_relations.validate()?;
         if self.role == PredictCohortRole::Inference {
             return Ok(());
         }
-        let training = training_relations
-            .records
-            .iter()
-            .flat_map(|row| std::iter::once(&row.sample_id).chain(row.origin_sample_id.as_ref()))
-            .collect::<BTreeSet<_>>();
-        if self
+        let rows = training_relations.records.iter();
+        let training = rows
+            .flat_map(|row| [&row.sample_id, origin(row)])
+            .collect::<HashSet<_>>();
+        let mut own = self
             .physical_sample_ids
             .iter()
-            .chain(&self.origin_sample_ids)
-            .any(|id| training.contains(id))
-        {
-            return Err(DataError::Validation(
-                "external_test cohort overlaps training physical/origin identities".into(),
+            .chain(&self.origin_sample_ids);
+        if let Some(sample_id) = own.find(|id| training.contains(id)) {
+            return invalid(format!(
+                "external_test predict cohort overlaps CV relation identity closure `{sample_id}`"
+            ));
+        }
+        if let Some((kind, label)) = training_relations.shared_specimen(&self.relations) {
+            return invalid(format!(
+                "external_test predict cohort shares {kind} `{label}` with the training samples"
             ));
         }
         Ok(())
