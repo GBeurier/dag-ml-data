@@ -315,11 +315,12 @@ impl SampleRelationTable {
             }
         }
 
+        let sample_of = match origin_ids.is_empty() {
+            true => BTreeMap::new(),
+            false => self.sample_of_observations(),
+        };
         for origin_id in origin_ids {
-            if !observation_ids
-                .iter()
-                .any(|observation_id| observation_id.as_str() == origin_id.as_str())
-            {
+            if !sample_of.contains_key(origin_id.as_str()) {
                 return Err(DataError::Validation(format!(
                     "origin `{origin_id}` is not present as an observation"
                 )));
@@ -327,6 +328,13 @@ impl SampleRelationTable {
         }
 
         Ok(())
+    }
+
+    /// The sample of each observation.
+    pub(crate) fn sample_of_observations(&self) -> BTreeMap<&str, &SampleId> {
+        let rows = self.rows.iter();
+        rows.map(|row| (row.observation_id.as_str(), &row.sample_id))
+            .collect()
     }
 
     pub fn sample_groups(&self) -> BTreeMap<SampleId, GroupId> {

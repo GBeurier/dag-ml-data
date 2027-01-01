@@ -345,6 +345,12 @@ impl CoordinatorRelationSet {
         }
         let mut seen = BTreeSet::new();
         let mut units = BTreeSet::new();
+        let combo = |row: &CoordinatorRelation| row.unit_level == CoordinatorEntityUnitLevel::Combo;
+        let mut samples = BTreeMap::new();
+        if self.records.iter().any(combo) {
+            let rows = self.records.iter();
+            samples.extend(rows.map(|row| (&row.observation_id, &row.sample_id)));
+        }
         for record in &self.records {
             if !seen.insert(&record.observation_id) {
                 return Err(DataError::Validation(format!(
@@ -388,9 +394,7 @@ impl CoordinatorRelationSet {
                 for component in &record.component_observation_ids {
                     if component == &record.observation_id
                         || !components.insert(component)
-                        || !self.records.iter().any(|row| {
-                            &row.observation_id == component && row.sample_id == record.sample_id
-                        })
+                        || samples.get(component) != Some(&&record.sample_id)
                     {
                         return Err(DataError::Validation(
                             "combo component is missing, repeated or belongs to another sample"
@@ -554,8 +558,10 @@ impl CoordinatorDataPlanEnvelope {
         }
         if let Some(relations) = relations {
             relations.validate()?;
+            let declared = schema.sample_ids.iter().collect::<BTreeSet<_>>();
+            let sample_of = relations.sample_of_observations();
             for row in &relations.rows {
-                if !schema.sample_ids.contains(&row.sample_id) && !row.augmented {
+                if !declared.contains(&row.sample_id) && !row.augmented {
                     return Err(DataError::Validation(format!(
                         "relation references undeclared sample `{}`",
                         row.sample_id
@@ -573,13 +579,9 @@ impl CoordinatorDataPlanEnvelope {
                     ));
                 }
                 if row.augmented {
-                    let origin = row.origin_id.as_ref().and_then(|id| {
-                        relations
-                            .rows
-                            .iter()
-                            .find(|base| base.observation_id.as_str() == id.as_str())
-                    });
-                    if !origin.is_some_and(|base| schema.sample_ids.contains(&base.sample_id)) {
+                    let origin = row.origin_id.as_ref();
+                    let origin = origin.and_then(|id| sample_of.get(id.as_str()));
+                    if !origin.is_some_and(|sample| declared.contains(sample)) {
                         return Err(DataError::Validation(
                             "augmented relation origin is outside the schema".into(),
                         ));
@@ -684,11 +686,7 @@ pub fn coordinator_relations_from_sample_table(
     relations: &SampleRelationTable,
 ) -> Result<CoordinatorRelationSet> {
     relations.validate()?;
-    let observation_to_sample = relations
-        .rows
-        .iter()
-        .map(|row| (&row.observation_id, &row.sample_id))
-        .collect::<BTreeMap<_, _>>();
+    let sample_of = relations.sample_of_observations();
     let mut records = relations
         .rows
         .iter()
@@ -697,12 +695,9 @@ pub fn coordinator_relations_from_sample_table(
                 .origin_id
                 .as_ref()
                 .map(|origin_id| {
-                    observation_to_sample
-                        .iter()
-                        .find_map(|(observation_id, sample_id)| {
-                            (observation_id.as_str() == origin_id.as_str())
-                                .then_some((*sample_id).clone())
-                        })
+                    sample_of
+                        .get(origin_id.as_str())
+                        .map(|sample_id| (*sample_id).clone())
                         .ok_or_else(|| {
                             DataError::Validation(format!(
                                 "origin `{origin_id}` is not present as an observation"
