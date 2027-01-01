@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{DataError, Result};
 use crate::ids::{validate_data_name, GroupId, ObservationId, SampleId, SourceId, TargetId};
-use crate::shared::Check;
+use crate::shared::{Check, Shared};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -347,15 +347,6 @@ impl CoordinatorRelationSet {
         }
     }
 
-    /// The records of `samples`, in the order of this set.
-    pub fn of_samples<'a>(&self, samples: impl IntoIterator<Item = &'a SampleId>) -> Self {
-        let samples = samples.into_iter().collect::<HashSet<_>>();
-        let kept = |record: &&CoordinatorRelation| samples.contains(&record.sample_id);
-        Self {
-            records: self.records.iter().filter(kept).cloned().collect(),
-        }
-    }
-
     /// Samples excluded from training. A sample is excluded if any of its rows is, so that it
     /// never trains through another source or repetition. It is still validated and predicted.
     pub fn excluded_sample_ids(&self) -> BTreeSet<SampleId> {
@@ -424,6 +415,19 @@ impl CoordinatorRelationSet {
         Ok(rows
             .map(|(sample, block)| ((*sample).clone(), names[block].clone()))
             .collect())
+    }
+}
+
+impl Shared<CoordinatorRelationSet> {
+    /// The records of `samples`, in the order of this set. It is this set when all stay.
+    pub fn of_samples<'a>(&self, samples: impl IntoIterator<Item = &'a SampleId>) -> Self {
+        let samples = samples.into_iter().collect::<HashSet<_>>();
+        let kept = |record: &&CoordinatorRelation| samples.contains(&record.sample_id);
+        if self.records.iter().all(|record| kept(&record)) {
+            return self.clone();
+        }
+        let records = self.records.iter().filter(kept).cloned().collect();
+        CoordinatorRelationSet { records }.into()
     }
 }
 

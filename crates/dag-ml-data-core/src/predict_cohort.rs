@@ -4,7 +4,9 @@ use crate::{CoordinatorRelation, CoordinatorRelationSet, DataError, Result, Samp
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+/// The only roles that rows outside the cross-validation may have. The role says whether they
+/// may carry targets that count in a score.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PredictCohortRole {
     ExternalTest,
