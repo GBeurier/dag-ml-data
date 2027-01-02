@@ -17,6 +17,7 @@ Coordinator-envelope and other wire-shape changes follow
   targets or two groups, and unknown fields. An external test cohort refuses synthetic rows and
   rows that share a declared origin or an independent unit with the training rows. The JSON and
   the fingerprints are the same.
+- An external test cohort without targets has no target name. It had to name one.
 - Names are shared texts: a copy of a `SampleId` or of another ID holds the same text.
 - `Shared` holds a checked value that several owners read. An envelope, a cohort and a handle
   store share one relation set, which is checked once and signed once. `NameList` and `Matrix`

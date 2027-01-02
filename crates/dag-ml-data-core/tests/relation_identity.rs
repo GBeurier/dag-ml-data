@@ -671,6 +671,46 @@ fn external_test_rows_share_no_sample_and_no_origin_with_training() {
 }
 
 #[test]
+fn only_an_external_test_without_targets_names_no_target() {
+    let cohort = |role, names: &[&str], target: Option<&str>| {
+        PredictCohort::from_relations(
+            role,
+            CoordinatorRelationSet {
+                records: vec![relation("obs.1", "S1")],
+            },
+            names.iter().map(|name| name.to_string()).collect(),
+            "a".repeat(64),
+            target.map(|target| target.repeat(64)),
+        )
+    };
+    let test = PredictCohortRole::ExternalTest;
+    cohort(test, &[], None).unwrap();
+    for (role, names, target, message) in [
+        (
+            test,
+            &["y"][..],
+            None,
+            "requires target_content_fingerprint",
+        ),
+        (
+            test,
+            &[],
+            Some("b"),
+            "target_names must be a non-empty list",
+        ),
+        (
+            PredictCohortRole::Inference,
+            &[],
+            None,
+            "target_names must be a non-empty list",
+        ),
+    ] {
+        let error = cohort(role, names, target).unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
+    }
+}
+
+#[test]
 fn predict_cohort_identity_follows_rows_data_and_targets() {
     let records = || vec![relation("obs.1", "S1"), relation("obs.2", "S2")];
     let base = external_test(records(), "a", "b");

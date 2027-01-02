@@ -97,7 +97,10 @@ impl PredictCohort {
                 ));
             }
         }
-        if self.target_names.is_empty() {
+        // The rows that a recipe without a model holds out have no target to name.
+        let scored =
+            self.role == PredictCohortRole::Inference || self.target_content_fingerprint.is_some();
+        if self.target_names.is_empty() && scored {
             return invalid("predict cohort target_names must be a non-empty list");
         }
         let mut names = HashSet::new();
@@ -122,7 +125,7 @@ impl PredictCohort {
             validate_fingerprint("predict cohort target content", target)?;
         }
         match (self.role, &self.target_content_fingerprint) {
-            (PredictCohortRole::ExternalTest, None) => {
+            (PredictCohortRole::ExternalTest, None) if !self.target_names.is_empty() => {
                 return invalid("external_test predict cohort requires target_content_fingerprint")
             }
             (PredictCohortRole::Inference, Some(_)) => {
