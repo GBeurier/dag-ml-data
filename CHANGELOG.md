@@ -10,6 +10,13 @@ Coordinator-envelope and other wire-shape changes follow
 
 ## [0.5.0] - Unreleased
 
+### Added
+
+- `Numbers` is a list of 64-bit numbers that several owners share, or that a host lends without a copy. `Matrix` holds one.
+- `Codes` is a column of texts, each text written once, with the place of the text of each row.
+- `Frame` holds named columns of numbers, codes and words in one block of bytes, with a short JSON description. The
+  languages exchange it with Core, and read its numbers in place.
+
 ### Changed
 
 - **Breaking:** the coordinator relations, their checks and their fingerprint are the ones of

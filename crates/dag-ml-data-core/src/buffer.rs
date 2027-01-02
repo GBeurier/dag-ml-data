@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::content_hash::StreamingHasher;
+use crate::content_hash::ContentHasher;
 use crate::coordinator_relation::CoordinatorRelationSet;
 use crate::error::{DataError, Result};
 use crate::handle::{CoordinatorFeatureBlock, CoordinatorFeatureBlockF64, CoordinatorFeatureTable};
@@ -300,21 +300,21 @@ impl NumericFeatureBuffer {
     ///   never indistinguishable from a real value.
     pub fn fingerprint(&self) -> Result<String> {
         self.validate()?;
-        let mut hasher = StreamingHasher::new(b"dag-ml-data.numeric-feature-buffer.v2\0");
-        hasher.absorb_str(&self.feature_set_id);
-        hasher.absorb_str(self.representation_id.as_str());
-        hasher.absorb_str_collection(self.feature_names.iter().map(String::as_str));
-        hasher.absorb_str_collection(self.observation_ids.iter().map(ObservationId::as_str));
+        let mut hasher = ContentHasher::new(b"dag-ml-data.numeric-feature-buffer.v2\0");
+        hasher.text(&self.feature_set_id);
+        hasher.text(self.representation_id.as_str());
+        hasher.texts(self.feature_names.iter().map(String::as_str));
+        hasher.texts(self.observation_ids.iter().map(ObservationId::as_str));
         let n_rows = self.row_count();
         let n_cols = self.feature_count();
-        hasher.absorb_len(n_rows);
-        hasher.absorb_len(n_cols);
+        hasher.count(n_rows);
+        hasher.count(n_cols);
         for row in 0..n_rows {
             for column in &self.columns {
-                hasher.absorb_cell(column[row]);
+                hasher.cell(column[row]);
             }
         }
-        Ok(hasher.finalize_hex())
+        Ok(hasher.finish_hex())
     }
 
     pub fn manifest(&self) -> Result<NumericFeatureBufferManifest> {
@@ -1486,13 +1486,13 @@ mod tests {
             Some(5.0),
         ];
         let digest = |rows: u64, cols: u64| {
-            let mut hasher = StreamingHasher::new(b"shape-probe\0");
-            hasher.absorb_u64(rows);
-            hasher.absorb_u64(cols);
+            let mut hasher = ContentHasher::new(b"shape-probe\0");
+            hasher.u64(rows);
+            hasher.u64(cols);
             for cell in cells {
-                hasher.absorb_cell(cell);
+                hasher.cell(cell);
             }
-            hasher.finalize_hex()
+            hasher.finish_hex()
         };
         assert_ne!(digest(2, 3), digest(3, 2));
     }

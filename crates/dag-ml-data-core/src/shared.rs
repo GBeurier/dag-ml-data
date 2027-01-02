@@ -10,6 +10,8 @@ use serde::de::{DeserializeOwned, Error as _};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::numbers::Numbers;
+
 /// A value that can check itself, and that has a fingerprint.
 pub trait Check {
     type Error;
@@ -472,7 +474,7 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for NameList<T> {
 /// Rows of numbers in one block, row after row. A copy shares the block.
 #[derive(Clone, Default)]
 pub struct Matrix {
-    values: Arc<Vec<f64>>,
+    values: Numbers,
     rows: usize,
     width: usize,
 }
@@ -480,9 +482,14 @@ pub struct Matrix {
 impl Matrix {
     /// `values` holds `rows` rows of the same width, one after the other.
     pub fn new(values: Vec<f64>, rows: usize) -> Option<Self> {
+        Self::from_numbers(values.into(), rows)
+    }
+
+    /// As [`Matrix::new`], with numbers that other owners can read too.
+    pub fn from_numbers(values: Numbers, rows: usize) -> Option<Self> {
         let width = values.len().checked_div(rows).unwrap_or(0);
-        (width * rows == values.len()).then(|| Self {
-            values: Arc::new(values),
+        (width * rows == values.len()).then_some(Self {
+            values,
             rows,
             width,
         })
@@ -501,7 +508,7 @@ impl Matrix {
             values.extend_from_slice(row);
         }
         Some(Self {
-            values: Arc::new(values),
+            values: values.into(),
             rows: count,
             width,
         })
@@ -525,7 +532,7 @@ impl Matrix {
     }
 
     pub fn values_mut(&mut self) -> &mut [f64] {
-        Arc::make_mut(&mut self.values).as_mut_slice()
+        self.values.to_mut()
     }
 
     pub fn row_mut(&mut self, row: usize) -> &mut [f64] {
@@ -551,7 +558,9 @@ impl Matrix {
     pub fn push(&mut self, row: impl AsRef<[f64]>) {
         let row = row.as_ref();
         assert!(self.rows == 0 || row.len() == self.width);
-        Arc::make_mut(&mut self.values).extend_from_slice(row);
+        let mut values = std::mem::take(&mut self.values).into_vec();
+        values.extend_from_slice(row);
+        self.values = values.into();
         self.width = row.len();
         self.rows += 1;
     }
@@ -564,10 +573,32 @@ impl Matrix {
             count += 1;
         }
         Self {
-            values: Arc::new(values),
+            values: values.into(),
             rows: count,
             width: self.width,
         }
+    }
+
+    /// The rows of this range, without a copy.
+    pub fn slice(&self, rows: Range<usize>) -> Self {
+        assert!(rows.start <= rows.end && rows.end <= self.rows);
+        Self {
+            values: self
+                .values
+                .slice(rows.start * self.width..rows.end * self.width),
+            rows: rows.len(),
+            width: self.width,
+        }
+    }
+
+    /// All the numbers, row after row, to share them without a copy.
+    pub fn into_numbers(self) -> Numbers {
+        self.values
+    }
+
+    /// All the numbers, row after row. See [`Numbers::into_vec`] for when they are not copied.
+    pub fn into_vec(self) -> Vec<f64> {
+        self.values.into_vec()
     }
 
     pub fn to_rows(&self) -> Vec<Vec<f64>> {
@@ -687,7 +718,7 @@ impl<'de> Deserialize<'de> for Matrix {
                     values.extend(row);
                 }
                 Ok(Matrix {
-                    values: Arc::new(values),
+                    values: values.into(),
                     rows,
                     width,
                 })
@@ -805,5 +836,32 @@ mod tests {
         let mut changed = matrix.clone();
         changed.row_mut(2)[0] = 9.0;
         assert_eq!((matrix[2][0], changed[2][0]), (0.0, 9.0));
+    }
+
+    #[test]
+    fn a_part_of_a_matrix_shares_its_numbers() {
+        let matrix = Matrix::new(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 3).unwrap();
+        let mut part = matrix.slice(1..3);
+        assert_eq!(part, [[3.0, 4.0], [5.0, 6.0]]);
+        assert_eq!(part.values().as_ptr(), matrix[1].as_ptr());
+        let none = matrix.slice(1..1);
+        assert_eq!((none.len(), none.width()), (0, 2));
+        drop(none);
+        part.push([7.0, 8.0]);
+        part.row_mut(0)[0] = 0.0;
+        assert_eq!(part, [[0.0, 4.0], [5.0, 6.0], [7.0, 8.0]]);
+        assert_eq!(matrix, [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]);
+
+        let start = matrix.values().as_ptr();
+        let again = Matrix::from_numbers(matrix.into_numbers(), 2).unwrap();
+        assert_eq!(again, [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
+        assert_eq!(again.into_vec().as_ptr(), start);
+        assert!(Matrix::from_numbers(vec![1.0; 5].into(), 2).is_none());
+    }
+
+    #[test]
+    #[should_panic]
+    fn a_part_of_a_matrix_without_columns_has_only_its_rows() {
+        Matrix::from_rows([[0.0; 0]; 2]).unwrap().slice(0..3);
     }
 }

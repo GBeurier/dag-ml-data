@@ -1,154 +1,144 @@
-//! Typed, streamed SHA-256 content hashing for bulk numeric payloads.
+//! SHA-256 of typed contents: names, sizes and numbers, each written in one way.
 //!
-//! Buffers and N-D tensors carry a content fingerprint for reproducibility
-//! lineage. Hashing must be:
+//! The bytes do not depend on the machine: every number is little-endian. They cannot be read in
+//! two ways: a text starts with its length, so `["ab", "c"]` is not `["a", "bc"]`. They go to the
+//! hash by pieces, never as one copy of the content.
 //!
-//! * **platform-independent** — every multi-byte field is fed as explicit
-//!   little-endian bytes (`*::to_le_bytes()`); there are no `as` casts to byte
-//!   widths and no native-endian writes, so the same logical payload yields the
-//!   same fingerprint on any host (including WASM);
-//! * **unambiguously framed** — variable-length strings are prefixed with a
-//!   little-endian `u64` length, so `["ab","c"]` can never produce the same
-//!   byte stream as `["a","bc"]`; and
-//! * **streamed** — bytes are fed to the hasher through a fixed scratch buffer,
-//!   never accumulated into an `O(n_cells)` intermediate `Vec`.
-//!
-//! This module owns only the framing/streaming primitive. Each payload type
-//! (see [`crate::buffer`], [`crate::nd_tensor`]) is responsible for its own
-//! domain-separation tag and field order.
+//! Who hashes something chooses its domain and the order of its parts.
 
 use sha2::{Digest, Sha256};
 
-/// Size of the scratch buffer that batches small absorbs before they are fed to
-/// the SHA-256 state. Sized so the per-element cell writes (a presence byte
-/// plus 8 value bytes) and the largest fixed N-D element (8 bytes) amortize the
-/// per-`update` call overhead without holding a payload-sized allocation. The
-/// scratch is flushed whenever the next write would not fit, so correctness is
-/// independent of this constant.
+/// Small writes are joined up to this number of bytes before they go to SHA-256. It is a multiple
+/// of 8 and does not change the result.
 const SCRATCH_CAPACITY: usize = 8 * 1024;
 
-/// A streaming SHA-256 hasher with length-prefixed, little-endian framing
-/// helpers. Construct with a domain-separation tag, absorb the typed fields in
-/// a fixed order, then call [`StreamingHasher::finalize_hex`].
-pub struct StreamingHasher {
+/// Every NaN is hashed as this one.
+const NAN: u64 = 0x7ff8_0000_0000_0000;
+
+/// Receives the parts of a content, in order.
+pub struct ContentHasher {
     hasher: Sha256,
     scratch: Vec<u8>,
 }
 
-impl StreamingHasher {
-    /// Starts a hash, absorbing `domain` (a fixed, ideally NUL-terminated
-    /// literal) first so payloads of different kinds never share a preimage.
-    pub fn new(domain: &[u8]) -> Self {
+/// The SHA-256 of a content. `domain` says what it is, so that two kinds of content never have the
+/// same bytes.
+pub fn digest(domain: &str, parts: impl FnOnce(&mut ContentHasher)) -> [u8; 32] {
+    let mut hasher = ContentHasher::new(b"");
+    hasher.text(domain);
+    parts(&mut hasher);
+    hasher.finish()
+}
+
+impl ContentHasher {
+    /// `domain` is written as it is, without its length.
+    pub(crate) fn new(domain: &[u8]) -> Self {
         let mut hasher = Self {
             hasher: Sha256::new(),
             scratch: Vec::with_capacity(SCRATCH_CAPACITY),
         };
-        // The domain tag is a fixed-length literal; feed it directly.
-        hasher.hasher.update(domain);
+        hasher.bytes(domain);
         hasher
     }
 
-    /// Pushes raw bytes through the scratch buffer, flushing first if they
-    /// would not fit. Anything at least as large as the scratch capacity is fed
-    /// straight to the hasher to avoid a pointless copy.
-    fn push_bytes(&mut self, bytes: &[u8]) {
-        if bytes.len() >= SCRATCH_CAPACITY {
-            self.flush();
-            self.hasher.update(bytes);
-            return;
-        }
+    /// Bytes as they are, without their length.
+    pub fn bytes(&mut self, bytes: &[u8]) {
         if self.scratch.len() + bytes.len() > SCRATCH_CAPACITY {
             self.flush();
         }
-        self.scratch.extend_from_slice(bytes);
+        if bytes.len() >= SCRATCH_CAPACITY {
+            self.hasher.update(bytes);
+        } else {
+            self.scratch.extend_from_slice(bytes);
+        }
     }
 
     fn flush(&mut self) {
-        if !self.scratch.is_empty() {
-            self.hasher.update(&self.scratch);
-            self.scratch.clear();
+        self.hasher.update(&self.scratch);
+        self.scratch.clear();
+    }
+
+    pub fn u64(&mut self, value: u64) {
+        self.bytes(&value.to_le_bytes());
+    }
+
+    pub fn u32(&mut self, value: u32) {
+        self.bytes(&value.to_le_bytes());
+    }
+
+    /// A length, as a `u64`.
+    pub fn count(&mut self, count: usize) {
+        self.u64(count as u64);
+    }
+
+    /// A number: minus zero is zero, and there is one NaN.
+    pub fn f64(&mut self, value: f64) {
+        self.numbers(&[value]);
+    }
+
+    /// The same bytes as [`ContentHasher::f64`] of each number, without their count.
+    pub fn numbers(&mut self, mut values: &[f64]) {
+        while !values.is_empty() {
+            let used = self.scratch.len();
+            let room = (SCRATCH_CAPACITY - used) / 8;
+            if room == 0 {
+                self.flush();
+                continue;
+            }
+            let (now, later) = values.split_at(room.min(values.len()));
+            self.scratch.resize(used + now.len() * 8, 0);
+            for (cell, value) in self.scratch[used..].chunks_exact_mut(8).zip(now) {
+                let bits = match value.is_nan() {
+                    true => NAN,
+                    false => (value + 0.0).to_bits(),
+                };
+                cell.copy_from_slice(&bits.to_le_bytes());
+            }
+            values = later;
         }
     }
 
-    /// Absorbs a `u64` as 8 little-endian bytes.
-    pub fn absorb_u64(&mut self, value: u64) {
-        self.push_bytes(&value.to_le_bytes());
+    /// The length of the text in bytes, then the text.
+    pub fn text(&mut self, text: &str) {
+        self.count(text.len());
+        self.bytes(text.as_bytes());
     }
 
-    /// Absorbs a length or count as a `u64`, converting from `usize` with a
-    /// **checked** cast. A plain `as u64` would silently truncate on a
-    /// hypothetical `usize > u64` target, and a truncated length prefix is a
-    /// framing hole (two differently sized fields could share a preimage), so
-    /// this turns the impossible-overflow case into a loud panic instead. On
-    /// every real target `usize <= u64`, so the conversion never fails.
-    pub fn absorb_len(&mut self, len: usize) {
-        let value = u64::try_from(len)
-            .expect("content-hash field length exceeds u64 (impossible on supported targets)");
-        self.absorb_u64(value);
-    }
-
-    /// Absorbs a length-prefixed UTF-8 string: `len: u64` then the raw bytes.
-    pub fn absorb_str(&mut self, value: &str) {
-        let bytes = value.as_bytes();
-        self.absorb_len(bytes.len());
-        self.push_bytes(bytes);
-    }
-
-    /// Absorbs an ordered string collection with two levels of framing: first
-    /// the element COUNT as a `u64`, then each element through
-    /// [`StreamingHasher::absorb_str`] (its own `len`-prefix). Prefixing the
-    /// count as well as each string means a collection boundary is never
-    /// ambiguous: `["a"]` followed by `["b"]` cannot share a preimage with
-    /// `["a","b"]` followed by `[]`, so reordering or moving an element between
-    /// two adjacent collections always changes the digest.
-    ///
-    /// The count is taken from `ExactSizeIterator::len()`. All in-crate callers
-    /// pass slice / `slice::Iter::map` iterators whose `len()` is exact; the
-    /// helper is crate-private (see the `pub(crate) mod` in `lib.rs`) so an
-    /// untrusted custom `ExactSizeIterator` with a dishonest `len()` can never
-    /// reach it from outside the crate.
-    pub fn absorb_str_collection<'a, I>(&mut self, items: I)
-    where
-        I: IntoIterator<Item = &'a str>,
-        I::IntoIter: ExactSizeIterator,
-    {
-        let iter = items.into_iter();
-        self.absorb_len(iter.len());
-        for item in iter {
-            self.absorb_str(item);
+    /// The count of the texts, then each one.
+    pub fn texts<'a>(&mut self, texts: impl ExactSizeIterator<Item = &'a str>) {
+        self.count(texts.len());
+        for text in texts {
+            self.text(text);
         }
     }
 
-    /// Absorbs one numeric cell: a presence byte (`1` present, `0` masked)
-    /// followed by 8 little-endian `f64` bytes. Masked cells write 8 zero value
-    /// bytes; the presence byte alone distinguishes `None` from `Some(0.0)`,
-    /// keeping a fixed 9-byte cell stride.
-    pub fn absorb_cell(&mut self, cell: Option<f64>) {
-        let mut framed = [0u8; 9];
+    /// A byte 0 when there is no value. Else a byte 1, then what `write` says of the value.
+    pub fn opt<T>(&mut self, value: Option<T>, write: impl FnOnce(&mut Self, T)) {
+        self.bytes(&[u8::from(value.is_some())]);
+        if let Some(value) = value {
+            write(self, value);
+        }
+    }
+
+    /// A cell of a feature buffer: a byte 1 and the bits of the number, or a byte 0 and 8 zeros.
+    pub(crate) fn cell(&mut self, cell: Option<f64>) {
+        let mut framed = [0; 9];
         if let Some(value) = cell {
             framed[0] = 1;
             framed[1..].copy_from_slice(&value.to_le_bytes());
         }
-        self.push_bytes(&framed);
+        self.bytes(&framed);
     }
 
-    /// Absorbs an already-byte-shaped, contiguous payload (e.g. an N-D tensor's
-    /// canonical row-major bytes, whose dtype framing is the caller's
-    /// responsibility) directly into the hash stream.
-    pub fn absorb_raw(&mut self, bytes: &[u8]) {
-        self.push_bytes(bytes);
-    }
-
-    /// Flushes any buffered bytes and returns the 64-char lowercase hex digest.
-    pub fn finalize_hex(mut self) -> String {
+    fn finish(mut self) -> [u8; 32] {
         self.flush();
-        let digest = self.hasher.finalize();
-        let mut out = String::with_capacity(digest.len() * 2);
-        for byte in digest {
-            use std::fmt::Write;
-            write!(&mut out, "{byte:02x}").expect("writing to string cannot fail");
-        }
-        out
+        self.hasher.finalize().into()
+    }
+
+    /// The digest as 64 lowercase hexadecimal digits.
+    pub(crate) fn finish_hex(self) -> String {
+        let digits = self.finish().map(|byte| format!("{byte:02x}"));
+        digits.concat()
     }
 }
 
@@ -157,8 +147,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finalize_is_64_lowercase_hex() {
-        let hex = StreamingHasher::new(b"domain\0").finalize_hex();
+    fn the_digest_is_64_lowercase_hex() {
+        let hex = ContentHasher::new(b"domain\0").finish_hex();
         assert_eq!(hex.len(), 64);
         assert!(hex
             .chars()
@@ -190,45 +180,45 @@ mod tests {
             out
         };
 
-        let mut hasher = StreamingHasher::new(b"domain\0");
-        hasher.absorb_str("abc");
-        hasher.absorb_u64(42);
-        hasher.absorb_cell(Some(1.5));
-        hasher.absorb_cell(None);
-        assert_eq!(hasher.finalize_hex(), expected_hex);
+        let mut hasher = ContentHasher::new(b"domain\0");
+        hasher.text("abc");
+        hasher.u64(42);
+        hasher.cell(Some(1.5));
+        hasher.cell(None);
+        assert_eq!(hasher.finish_hex(), expected_hex);
     }
 
     #[test]
-    fn large_absorb_bypasses_scratch_without_changing_digest() {
+    fn large_bytes_bypass_scratch_without_changing_digest() {
         // A payload larger than the scratch capacity is fed straight through;
-        // it must hash identically to the same bytes split across two absorbs.
+        // it must hash identically to the same bytes split across two writes.
         let big = vec![0xABu8; SCRATCH_CAPACITY * 2 + 7];
-        let mut one = StreamingHasher::new(b"d");
-        one.absorb_raw(&big);
-        let mut two = StreamingHasher::new(b"d");
-        two.absorb_raw(&big[..5]);
-        two.absorb_raw(&big[5..]);
-        assert_eq!(one.finalize_hex(), two.finalize_hex());
+        let mut one = ContentHasher::new(b"d");
+        one.bytes(&big);
+        let mut two = ContentHasher::new(b"d");
+        two.bytes(&big[..5]);
+        two.bytes(&big[5..]);
+        assert_eq!(one.finish_hex(), two.finish_hex());
     }
 
     #[test]
     fn masked_cell_differs_from_zero_cell() {
-        let mut masked = StreamingHasher::new(b"d");
-        masked.absorb_cell(None);
-        let mut zero = StreamingHasher::new(b"d");
-        zero.absorb_cell(Some(0.0));
-        assert_ne!(masked.finalize_hex(), zero.finalize_hex());
+        let mut masked = ContentHasher::new(b"d");
+        masked.cell(None);
+        let mut zero = ContentHasher::new(b"d");
+        zero.cell(Some(0.0));
+        assert_ne!(masked.finish_hex(), zero.finish_hex());
     }
 
     #[test]
     fn string_framing_prevents_concatenation_collision() {
-        let mut ab_c = StreamingHasher::new(b"d");
-        ab_c.absorb_str("ab");
-        ab_c.absorb_str("c");
-        let mut a_bc = StreamingHasher::new(b"d");
-        a_bc.absorb_str("a");
-        a_bc.absorb_str("bc");
-        assert_ne!(ab_c.finalize_hex(), a_bc.finalize_hex());
+        let mut ab_c = ContentHasher::new(b"d");
+        ab_c.text("ab");
+        ab_c.text("c");
+        let mut a_bc = ContentHasher::new(b"d");
+        a_bc.text("a");
+        a_bc.text("bc");
+        assert_ne!(ab_c.finish_hex(), a_bc.finish_hex());
     }
 
     #[test]
@@ -236,21 +226,98 @@ mod tests {
         // The element-count prefix means an element cannot migrate between two
         // adjacent collections without changing the digest: ["a"] then ["b"]
         // must differ from ["a","b"] then [].
-        let mut split = StreamingHasher::new(b"d");
-        split.absorb_str_collection(["a"]);
-        split.absorb_str_collection(["b"]);
-        let mut merged = StreamingHasher::new(b"d");
-        merged.absorb_str_collection(["a", "b"]);
-        merged.absorb_str_collection(std::iter::empty::<&str>());
-        assert_ne!(split.finalize_hex(), merged.finalize_hex());
+        let mut split = ContentHasher::new(b"d");
+        split.texts(["a"].into_iter());
+        split.texts(["b"].into_iter());
+        let mut merged = ContentHasher::new(b"d");
+        merged.texts(["a", "b"].into_iter());
+        merged.texts(std::iter::empty::<&str>());
+        assert_ne!(split.finish_hex(), merged.finish_hex());
     }
 
     #[test]
     fn collection_order_changes_digest() {
-        let mut forward = StreamingHasher::new(b"d");
-        forward.absorb_str_collection(["a", "b"]);
-        let mut reversed = StreamingHasher::new(b"d");
-        reversed.absorb_str_collection(["b", "a"]);
-        assert_ne!(forward.finalize_hex(), reversed.finalize_hex());
+        let mut forward = ContentHasher::new(b"d");
+        forward.texts(["a", "b"].into_iter());
+        let mut reversed = ContentHasher::new(b"d");
+        reversed.texts(["b", "a"].into_iter());
+        assert_ne!(forward.finish_hex(), reversed.finish_hex());
+    }
+
+    /// The pieces of a digest, as any language writes them.
+    fn bytes_of(pieces: &[&[u8]]) -> [u8; 32] {
+        Sha256::digest(pieces.concat()).into()
+    }
+
+    #[test]
+    fn a_digest_has_the_bytes_of_its_pieces() {
+        let found = digest("d.1", |hash| {
+            hash.u64(2);
+            hash.u32(u32::MAX);
+            hash.f64(2.5);
+            hash.text("Crête");
+            hash.opt(None::<&str>, ContentHasher::text);
+            hash.opt(Some("nm"), ContentHasher::text);
+            hash.bytes(&[7]);
+        });
+        let expected = bytes_of(&[
+            &3_u64.to_le_bytes(),
+            b"d.1",
+            &2_u64.to_le_bytes(),
+            &[255; 4],
+            &2.5_f64.to_le_bytes(),
+            &6_u64.to_le_bytes(),
+            "Crête".as_bytes(),
+            &[0],
+            &[1],
+            &2_u64.to_le_bytes(),
+            b"nm",
+            &[7],
+        ]);
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn a_block_of_numbers_has_the_digest_of_the_other_languages() {
+        let found = digest("nirs4all.numbers.1", |hash| {
+            hash.u64(2);
+            hash.u64(2);
+            hash.numbers(&[1.0, -0.0, -f64::NAN, 2.5]);
+        });
+        let found: String = found.map(|byte| format!("{byte:02x}")).concat();
+        assert_eq!(
+            found,
+            "085c74d85dbf4d97131af080b86fd1fd7d3a31f7d99d1e8d4a9988dfb9389c3d"
+        );
+    }
+
+    #[test]
+    fn numbers_in_any_pieces_have_one_digest() {
+        let values: Vec<f64> = (0..3 * SCRATCH_CAPACITY / 8 + 5)
+            .map(|place| match place % 7 {
+                0 => -0.0,
+                1 => f64::from_bits(0x7ff0_0000_0000_0001),
+                _ => place as f64 / 3.0,
+            })
+            .collect();
+        let cells: Vec<u8> = values
+            .iter()
+            .flat_map(|value| match value {
+                value if value.is_nan() => [0, 0, 0, 0, 0, 0, 0xf8, 0x7f],
+                value if *value == 0.0 => [0; 8],
+                value => value.to_le_bytes(),
+            })
+            .collect();
+        // The byte before the numbers leaves room for a part of a cell in the scratch.
+        let expected = bytes_of(&[&1_u64.to_le_bytes(), b"d", &[9], &cells]);
+        for size in [1, 3, 1000, values.len()] {
+            let found = digest("d", |hash| {
+                hash.bytes(&[9]);
+                for part in values.chunks(size) {
+                    hash.numbers(part);
+                }
+            });
+            assert_eq!(found, expected);
+        }
     }
 }

@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::content_hash::StreamingHasher;
+use crate::content_hash::ContentHasher;
 use crate::coordinator_relation::CoordinatorRelationSet;
 use crate::error::{DataError, Result};
 use crate::ids::{ObservationId, RepresentationId, SampleId, SourceId};
@@ -421,29 +421,29 @@ impl<'a> NdTensorView<'a> {
     /// identical bytes under a different dtype or a different shape never
     /// collide.
     fn compute_fingerprint(&self) -> String {
-        let mut hasher = StreamingHasher::new(b"dag-ml-data.nd-tensor.v2\0");
-        hasher.absorb_str(self.tensor_id);
-        hasher.absorb_str(self.representation_id.as_str());
-        hasher.absorb_str(self.container);
-        hasher.absorb_u64(self.dtype.fingerprint_tag());
-        hasher.absorb_len(self.shape.len());
+        let mut hasher = ContentHasher::new(b"dag-ml-data.nd-tensor.v2\0");
+        hasher.text(self.tensor_id);
+        hasher.text(self.representation_id.as_str());
+        hasher.text(self.container);
+        hasher.u64(self.dtype.fingerprint_tag());
+        hasher.count(self.shape.len());
         for dim in self.shape {
-            hasher.absorb_len(*dim);
+            hasher.count(*dim);
         }
-        hasher.absorb_str_collection(self.observation_ids.iter().map(ObservationId::as_str));
-        hasher.absorb_len(self.data.len());
-        hasher.absorb_raw(self.data);
+        hasher.texts(self.observation_ids.iter().map(ObservationId::as_str));
+        hasher.count(self.data.len());
+        hasher.bytes(self.data);
         match self.row_presence {
-            None => hasher.absorb_u64(0),
+            None => hasher.u64(0),
             Some(presence) => {
-                hasher.absorb_u64(1);
-                hasher.absorb_len(presence.len());
+                hasher.u64(1);
+                hasher.count(presence.len());
                 for present in presence {
-                    hasher.absorb_raw(&[u8::from(*present)]);
+                    hasher.bytes(&[u8::from(*present)]);
                 }
             }
         }
-        hasher.finalize_hex()
+        hasher.finish_hex()
     }
 
     /// Manifest of an already validated tensor with a known fingerprint.

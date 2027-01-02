@@ -72,6 +72,10 @@ pub enum DataError {
         actual: &'static str,
     },
 
+    /// Bytes that are not a frame of the layout `N4F1`.
+    #[error("this is not a frame: {0}")]
+    Frame(String),
+
     /// The JSON payload could not be decoded or encoded for the contract.
     #[error("serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
@@ -117,6 +121,9 @@ impl DataError {
             Self::SignalTypeMismatch { .. } => {
                 "Convert the data to the expected signal type (e.g. convert_to_absorbance) before materialize or predict; a trained pipeline must be applied to the signal type it recorded."
             }
+            Self::Frame(_) => {
+                "Check that the file is complete and that it was written as a frame."
+            }
             Self::Serialization(_) => {
                 "Check that the JSON payload matches the supported dag-ml-data contract version."
             }
@@ -131,7 +138,7 @@ impl DataError {
                 context.insert("value".to_string(), json!(value));
                 context.insert("reason".to_string(), json!(reason));
             }
-            Self::Validation(detail) => {
+            Self::Validation(detail) | Self::Frame(detail) => {
                 context.insert("detail".to_string(), json!(detail));
             }
             Self::FingerprintMismatch {
@@ -203,6 +210,7 @@ impl DataError {
                 ("data", "relation_boundary_violation", "error")
             }
             Self::IncompatibleReducer { .. } => ("data", "incompatible_reducer", "error"),
+            Self::Frame(_) => ("data", "invalid_frame", "error"),
             Self::SignalTypeMismatch { .. } => ("compatibility", "signal_type_mismatch", "error"),
             Self::Serialization(_) => ("compatibility", "serialization_error", "error"),
         }
@@ -222,6 +230,7 @@ impl DataError {
             Self::Validation(_) => (2, 1),
             Self::RelationBoundaryViolation { .. } => (2, 2),
             Self::IncompatibleReducer { .. } => (2, 3),
+            Self::Frame(_) => (2, 4),
             Self::UnknownHandle { .. } => (1, 1),
             Self::FingerprintMismatch { .. } => (8, 2),
             Self::SignalTypeMismatch { .. } => (8, 3),
