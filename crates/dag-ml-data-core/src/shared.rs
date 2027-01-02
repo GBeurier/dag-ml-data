@@ -855,7 +855,8 @@ mod tests {
         let start = matrix.values().as_ptr();
         let again = Matrix::from_numbers(matrix.into_numbers(), 2).unwrap();
         assert_eq!(again, [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
-        assert_eq!(again.into_vec().as_ptr(), start);
+        let cells = again.into_vec();
+        assert_eq!(cells.as_ptr(), start);
         assert!(Matrix::from_numbers(vec![1.0; 5].into(), 2).is_none());
     }
 

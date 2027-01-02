@@ -1,8 +1,10 @@
 //! Shared V2 cohort identity. Phase scheduling and fitting policy belong to DAG.
 use crate::coordinator::validate_fingerprint;
+use crate::shared::Check;
 use crate::{CoordinatorRelation, CoordinatorRelationSet, DataError, Result, SampleId, Shared};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
+use std::ops::{Deref, DerefMut};
 
 /// The only roles that rows outside the cross-validation may have. The role says whether they
 /// may carry targets that count in a score.
@@ -13,12 +15,18 @@ pub enum PredictCohortRole {
     Inference,
 }
 
-/// The rows of a prediction. They never supplement the training relations: cross-validation,
+/// The rows of a prediction. Its owners share it, and it is checked once: a change makes a copy when
+/// it has another owner, and is checked again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PredictCohort(Shared<PredictCohortFields>);
+
+/// What a [`PredictCohort`] holds. Its rows never supplement the training relations: cross-validation,
 /// OOF, selection and training read those only. The lists of physical and origin samples keep
 /// a producer from changing the cohort by dropping or reordering relation records.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PredictCohort {
+pub struct PredictCohortFields {
     pub role: PredictCohortRole,
     pub physical_sample_ids: Vec<SampleId>,
     pub origin_sample_ids: Vec<SampleId>,
@@ -29,6 +37,12 @@ pub struct PredictCohort {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_content_fingerprint: Option<String>,
     pub cohort_fingerprint: String,
+}
+
+impl From<PredictCohortFields> for PredictCohort {
+    fn from(fields: PredictCohortFields) -> Self {
+        Self(fields.into())
+    }
 }
 
 #[derive(Serialize)]
@@ -57,32 +71,45 @@ fn sorted<'a>(ids: impl Iterator<Item = &'a SampleId>) -> Vec<SampleId> {
     ids.into_iter().cloned().collect()
 }
 
-impl PredictCohort {
-    /// Build the cohort from its relation records. They are the only source of the physical and
-    /// origin identities, which are sorted sets: the cohort does not depend on the row order.
-    pub fn from_relations(
-        role: PredictCohortRole,
-        relations: impl Into<Shared<CoordinatorRelationSet>>,
-        target_names: Vec<String>,
-        data_content_fingerprint: String,
-        target_content_fingerprint: Option<String>,
-    ) -> Result<Self> {
-        let relations = relations.into();
-        let mut cohort = Self {
-            physical_sample_ids: sorted(relations.records.iter().map(|row| &row.sample_id)),
-            origin_sample_ids: sorted(relations.records.iter().map(origin)),
-            relation_fingerprint: relations.fingerprint()?,
-            role,
-            relations,
-            target_names,
-            data_content_fingerprint,
-            target_content_fingerprint,
-            cohort_fingerprint: String::new(),
-        };
-        cohort.cohort_fingerprint = cohort.fingerprint()?;
-        Ok(cohort)
+impl Deref for PredictCohort {
+    type Target = PredictCohortFields;
+    fn deref(&self) -> &PredictCohortFields {
+        &self.0
+    }
+}
+
+impl DerefMut for PredictCohort {
+    fn deref_mut(&mut self) -> &mut PredictCohortFields {
+        &mut self.0
+    }
+}
+
+impl Check for PredictCohortFields {
+    type Error = DataError;
+    fn check(&self) -> Result<()> {
+        validate_fingerprint("predict cohort", &self.cohort_fingerprint)?;
+        if self.cohort_fingerprint != self.compute_fingerprint()? {
+            return invalid("predict cohort fingerprint does not match canonical content");
+        }
+        Ok(())
     }
 
+    fn compute_fingerprint(&self) -> Result<String> {
+        self.validate_members()?;
+        crate::fingerprint::typed_fingerprint(&FingerprintInput {
+            role: self.role,
+            physical_sample_ids: &self.physical_sample_ids,
+            origin_sample_ids: &self.origin_sample_ids,
+            target_names: &self.target_names,
+            relation_fingerprint: &self.relation_fingerprint,
+            relations: &self.relations,
+            data_content_fingerprint: &self.data_content_fingerprint,
+            target_content_fingerprint: self.target_content_fingerprint.as_deref(),
+        })
+    }
+}
+
+impl PredictCohortFields {
     fn validate_members(&self) -> Result<()> {
         for (label, ids) in [
             ("physical_sample_ids", &self.physical_sample_ids),
@@ -170,27 +197,45 @@ impl PredictCohort {
         }
         Ok(())
     }
+}
 
+impl PredictCohort {
+    /// Build the cohort from its relation records. They are the only source of the physical and
+    /// origin identities, which are sorted sets: the cohort does not depend on the row order.
+    pub fn from_relations(
+        role: PredictCohortRole,
+        relations: impl Into<Shared<CoordinatorRelationSet>>,
+        target_names: Vec<String>,
+        data_content_fingerprint: String,
+        target_content_fingerprint: Option<String>,
+    ) -> Result<Self> {
+        let relations = relations.into();
+        let mut cohort = PredictCohortFields {
+            physical_sample_ids: sorted(relations.records.iter().map(|row| &row.sample_id)),
+            origin_sample_ids: sorted(relations.records.iter().map(origin)),
+            relation_fingerprint: relations.fingerprint()?,
+            role,
+            relations,
+            target_names,
+            data_content_fingerprint,
+            target_content_fingerprint,
+            cohort_fingerprint: String::new(),
+        };
+        cohort.cohort_fingerprint = cohort.compute_fingerprint()?;
+        Ok(Self(cohort.into()))
+    }
+
+    pub fn into_fields(self) -> PredictCohortFields {
+        self.0.into_value()
+    }
+
+    /// The fingerprint of its members, as `cohort_fingerprint` must be.
     pub fn fingerprint(&self) -> Result<String> {
-        self.validate_members()?;
-        crate::fingerprint::typed_fingerprint(&FingerprintInput {
-            role: self.role,
-            physical_sample_ids: &self.physical_sample_ids,
-            origin_sample_ids: &self.origin_sample_ids,
-            target_names: &self.target_names,
-            relation_fingerprint: &self.relation_fingerprint,
-            relations: &self.relations,
-            data_content_fingerprint: &self.data_content_fingerprint,
-            target_content_fingerprint: self.target_content_fingerprint.as_deref(),
-        })
+        self.compute_fingerprint()
     }
 
     pub fn validate(&self) -> Result<()> {
-        validate_fingerprint("predict cohort", &self.cohort_fingerprint)?;
-        if self.cohort_fingerprint != self.fingerprint()? {
-            return invalid("predict cohort fingerprint does not match canonical content");
-        }
-        Ok(())
+        self.0.validate()
     }
 
     /// Refuse an external test that shares a physical sample, an origin or an independent unit
