@@ -56,5 +56,5 @@ pub use planner::*;
 pub use predict_cohort::*;
 pub use relation::*;
 pub use representation_registry::*;
-pub use shared::{Check, Matrix, Name, NameList, NameSet, NameTable, Names, Shared};
+pub use shared::{Check, Matrix, MatrixRows, Name, NameList, NameSet, NameTable, Names, Shared};
 pub use source_payload::*;

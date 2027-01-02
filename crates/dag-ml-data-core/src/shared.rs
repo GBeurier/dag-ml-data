@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::Hash;
-use std::ops::{Deref, DerefMut, Index, Range};
+use std::ops::{Deref, DerefMut, Index, IndexMut, Range};
 use std::sync::{Arc, OnceLock};
 
 use serde::de::{DeserializeOwned, Error as _};
@@ -538,8 +538,22 @@ impl Matrix {
         (0..self.rows).map(|row| &self[row])
     }
 
+    pub fn iter_mut(&mut self) -> impl ExactSizeIterator<Item = &mut [f64]> {
+        let width = self.width.max(1);
+        self.values_mut().chunks_exact_mut(width)
+    }
+
     pub fn first(&self) -> Option<&[f64]> {
         (self.rows > 0).then(|| &self[0])
+    }
+
+    /// Add a row at the end. It has the width of the others.
+    pub fn push(&mut self, row: impl AsRef<[f64]>) {
+        let row = row.as_ref();
+        assert!(self.rows == 0 || row.len() == self.width);
+        Arc::make_mut(&mut self.values).extend_from_slice(row);
+        self.width = row.len();
+        self.rows += 1;
     }
 
     /// These rows, in this order.
@@ -568,6 +582,55 @@ impl Index<usize> for Matrix {
     }
 }
 
+impl IndexMut<usize> for Matrix {
+    fn index_mut(&mut self, row: usize) -> &mut [f64] {
+        self.row_mut(row)
+    }
+}
+
+/// The rows of a matrix, one after the other.
+pub struct MatrixRows<'a> {
+    matrix: &'a Matrix,
+    rows: Range<usize>,
+}
+
+impl<'a> Iterator for MatrixRows<'a> {
+    type Item = &'a [f64];
+    fn next(&mut self) -> Option<&'a [f64]> {
+        self.rows.next().map(|row| &self.matrix[row])
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.rows.size_hint()
+    }
+}
+
+impl ExactSizeIterator for MatrixRows<'_> {}
+
+impl<'a> IntoIterator for &'a Matrix {
+    type Item = &'a [f64];
+    type IntoIter = MatrixRows<'a>;
+    fn into_iter(self) -> MatrixRows<'a> {
+        MatrixRows {
+            matrix: self,
+            rows: 0..self.rows,
+        }
+    }
+}
+
+/// For rows that are known to have one width. [`Matrix::from_rows`] tells whether they do.
+impl<R: AsRef<[f64]>> FromIterator<R> for Matrix {
+    fn from_iter<I: IntoIterator<Item = R>>(rows: I) -> Self {
+        Self::from_rows(rows).expect("the rows of a matrix have one width")
+    }
+}
+
+/// For rows that are known to have one width. [`Matrix::from_rows`] tells whether they do.
+impl From<Vec<Vec<f64>>> for Matrix {
+    fn from(rows: Vec<Vec<f64>>) -> Self {
+        rows.iter().collect()
+    }
+}
+
 impl fmt::Debug for Matrix {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.iter()).finish()
@@ -580,9 +643,15 @@ impl PartialEq for Matrix {
     }
 }
 
-impl PartialEq<Vec<Vec<f64>>> for Matrix {
-    fn eq(&self, other: &Vec<Vec<f64>>) -> bool {
-        self.iter().eq(other.iter().map(Vec::as_slice))
+impl<R: AsRef<[f64]>> PartialEq<Vec<R>> for Matrix {
+    fn eq(&self, other: &Vec<R>) -> bool {
+        self.iter().eq(other.iter().map(AsRef::as_ref))
+    }
+}
+
+impl<R: AsRef<[f64]>, const N: usize> PartialEq<[R; N]> for Matrix {
+    fn eq(&self, other: &[R; N]) -> bool {
+        self.iter().eq(other.iter().map(AsRef::as_ref))
     }
 }
 
